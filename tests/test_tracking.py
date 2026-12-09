@@ -65,3 +65,51 @@ def test_unavailability_stats_30_days():
     assert attrs["events_30d"] == 2 and attrs["failed_30d"] == 1
     assert attrs["unavailable_last_s"] == 120 and attrs["unavailable_avg_s"] == 90
     assert attrs["unavailable_max_s"] == 120 and attrs["verified_max_s"] == 90
+
+
+SETTLE = timedelta(seconds=90)
+LIVE = {"time.i1_start": "09:00:00", "time.i1_end": "09:30:00"}
+OLD = {"time.i1_start": "18:00:00", "time.i1_end": "19:00:00"}
+
+
+def test_optimistic_state_is_not_verified_before_settle():
+    """1.0.2 logged 'verified after 0 s' from the optimistic state."""
+    p = T.PendingVerify(written=dict(LIVE), written_at=NOW, previous=dict(OLD))
+    assert p.update(NOW, dict(LIVE), REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
+    assert p.update(NOW + timedelta(seconds=60), dict(LIVE), REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
+    assert p.update(NOW + timedelta(seconds=91), dict(LIVE), REAPPLY, TIMEOUT, SETTLE)[0] == "verified"
+
+
+def test_optimistic_then_revert_sequence():
+    """Live sequence 2026-12-09: written values shown at once, old values back 30 s later."""
+    p = T.PendingVerify(written=dict(LIVE), written_at=NOW, previous=dict(OLD))
+    assert p.update(NOW, dict(LIVE), REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
+    assert p.is_revert("time.i1_start", "18:00:00")
+    assert not p.is_revert("time.i1_start", "09:00:00")
+    assert not p.is_revert("time.other", "18:00:00")
+    act, ents = p.update(NOW + timedelta(seconds=35), dict(OLD), REAPPLY, TIMEOUT, SETTLE)
+    assert act == "reverted" and sorted(ents) == sorted(LIVE)
+    assert not p.reapplied
+    # controller re-applies once and restarts the verify window
+    p.restart(NOW + timedelta(seconds=40))
+    assert p.reapplied
+    t = NOW + timedelta(seconds=40)
+    assert p.update(t, dict(LIVE), REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
+    act, _ = p.update(t + timedelta(seconds=30), dict(OLD), REAPPLY, TIMEOUT, SETTLE)
+    assert act == "reverted" and p.reapplied  # second revert → controller fails + notifies
+    # elapsed time counts from the first write
+    assert p.elapsed_s(t + timedelta(seconds=30)) == 70
+
+
+def test_revert_after_unavailable_is_detected():
+    p = T.PendingVerify(written=dict(LIVE), written_at=NOW, previous=dict(OLD))
+    p.update(NOW, dict(LIVE), REAPPLY, TIMEOUT, SETTLE)
+    assert p.update(NOW + timedelta(seconds=10), {k: None for k in LIVE}, REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
+    assert p.update(NOW + timedelta(seconds=50), dict(OLD), REAPPLY, TIMEOUT, SETTLE)[0] == "reverted"
+
+
+def test_verified_watch_does_not_block_new_writes():
+    p = T.PendingVerify(written=dict(LIVE), written_at=NOW)
+    assert T.entities_in([p]) == set(LIVE)
+    p.verified_at = NOW
+    assert T.entities_in([p]) == set()

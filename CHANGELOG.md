@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.3] - 2026-12-09 – Safe schedule writes and real verification
+
+### Fixed
+- Schedule writes were rejected by the pool but logged as verified. History of 2026-12-09 20:42: every interval time showed the new value and went back to the old one exactly 30 s later. Cause: the times were written slot by slot, so the first write (`1_start=09:00` while `1_end` was 19:00) made interval 1 overlap interval 3 (06:00–11:00); the controller rejected it, and every following write was checked against the unchanged schedule and rejected too.
+- Schedule times are now written in an order in which the pool never sees overlapping intervals (`logic.plan_schedule_writes`: shortest sequence of single writes, intervals may be collapsed to zero length on the way; with the live values: `1_end=18:00`, `2_start=18:00`, `2_end=18:30`, `3_start=22:00`, `3_end=02:00`, `1_start=09:00`, `1_end=09:30`). Speeds follow the times; 2 s pause between schedule writes. Intervals crossing midnight are kept (user decision).
+- Verification no longer trusts the optimistic state right after a write: a batch counts as verified only after the new option `verify_settle_seconds` (default 90 s) if the values still match, and is watched for one more settle time afterwards.
+- A revert (value showed the written value, then the old one again) → `verify_failed` entry with the reason, one re-apply (schedule in safe order), then verified again; a second revert → `verify_failed` + notification. Reverts count as `reverted` in the unavailability statistics, never as `verified`.
+- A revert of mode/speed/switch to the value before our write is not treated as a manual change (no manual hold).
+- No write loop: after a failed schedule verification the schedule is not rewritten again that day (except on a season/state change); max one re-apply per verify window.
+
+### Added
+- Option `verify_settle_seconds` (Timing step, default 90 s).
+- Detailed log (test mode off): planned `schedule_order`, every `set` including intermediate schedule values, and every state `report` of an entity being verified (seconds since the write, matches yes/no).
+- Unit tests: optimistic-then-revert sequence, safe write order without intermediate overlap (live values), midnight intervals, unknown times, invalid start schedules.
+
+### Dashboard notes
+- No new, renamed or removed entities.
+- `sensor.smart_pool_decision_log` `entries`: new `action` values `report`, `schedule_order`, `schedule_suspended`; `verify_failed` now also means "pool reverted the write".
+- `sensor.smart_pool_unavailability`: events can have `result` `reverted` (counted in `failed_30d`); `verified_s` is now at least the settle time.
+- `sensor.smart_pool_status` attribute `pending_verifications` lists batches until they are verified (now ≥ 90 s after a write instead of 0 s).
+
 ## [1.0.2] - 2026-12-09 – Fix interval 3 start/end mapping
 
 ### Fixed

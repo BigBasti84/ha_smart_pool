@@ -98,6 +98,7 @@
           "manual_hold_minutes": "Dauer manueller Halt",
           "verify_timeout_minutes": "Karenz Nichtverfügbarkeit / Prüfzeit",
           "reapply_after_seconds": "Erneut schreiben nach",
+          "verify_settle_seconds": "Bestätigungszeit nach dem Schreiben",
           "update_interval_minutes": "Auswerteintervall",
           "backwash_interval_summer_days": "Rückspülintervall Sommer",
           "backwash_interval_winter_days": "Rückspülintervall Winter"
@@ -105,7 +106,8 @@
         "data_description": {
           "manual_hold_minutes": "Eine Änderung am Pool oder in der Vistapool-App pausiert die Automatik so lange.",
           "verify_timeout_minutes": "Benachrichtigen erst, wenn Werte danach noch falsch sind (oder der Pool bei Frost offline ist).",
-          "reapply_after_seconds": "Rückgelesener Wert so lange falsch → einmal erneut schreiben."
+          "reapply_after_seconds": "Rückgelesener Wert so lange falsch → einmal erneut schreiben.",
+          "verify_settle_seconds": "Ein Schreibvorgang gilt erst nach dieser Zeit als bestätigt, wenn der Pool die geschriebenen Werte dann noch zeigt (der Zustand direkt nach dem Schreiben ist von der Cloud noch nicht bestätigt)."
         }
       }
     },
@@ -211,6 +213,7 @@
           "manual_hold_minutes": "Dauer manueller Halt",
           "verify_timeout_minutes": "Karenz Nichtverfügbarkeit / Prüfzeit",
           "reapply_after_seconds": "Erneut schreiben nach",
+          "verify_settle_seconds": "Bestätigungszeit nach dem Schreiben",
           "update_interval_minutes": "Auswerteintervall",
           "backwash_interval_summer_days": "Rückspülintervall Sommer",
           "backwash_interval_winter_days": "Rückspülintervall Winter"
@@ -218,7 +221,8 @@
         "data_description": {
           "manual_hold_minutes": "Eine Änderung am Pool oder in der Vistapool-App pausiert die Automatik so lange.",
           "verify_timeout_minutes": "Benachrichtigen erst, wenn Werte danach noch falsch sind (oder der Pool bei Frost offline ist).",
-          "reapply_after_seconds": "Rückgelesener Wert so lange falsch → einmal erneut schreiben."
+          "reapply_after_seconds": "Rückgelesener Wert so lange falsch → einmal erneut schreiben.",
+          "verify_settle_seconds": "Ein Schreibvorgang gilt erst nach dieser Zeit als bestätigt, wenn der Pool die geschriebenen Werte dann noch zeigt (der Zustand direkt nach dem Schreiben ist von der Cloud noch nicht bestätigt)."
         }
       }
     }

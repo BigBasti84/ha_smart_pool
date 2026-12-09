@@ -285,3 +285,79 @@ def test_waiting_unavailable_status_but_frost_wins():
     assert d.status == L.STATUS_WAITING_UNAVAILABLE
     d = L.decide(inputs(pool_available=False, outdoor_temp=0.0), CFG)
     assert d.status == L.STATUS_FROST
+
+
+# ---------------------------------------------------------------------------
+# Safe schedule write order (1.0.3)
+# ---------------------------------------------------------------------------
+def _apply_steps(current, steps):
+    state = [list(iv) for iv in current]
+    seen = []
+    for slot, fld, minutes in steps:
+        state[slot][0 if fld == "start" else 1] = minutes
+        seen.append([tuple(iv) for iv in state])
+    return state, seen
+
+
+def _hm(text):
+    return L.parse_hhmm(text)
+
+
+LIVE_OLD = [(_hm("18:00"), _hm("19:00")), (_hm("04:00"), _hm("06:00")), (_hm("06:00"), _hm("11:00"))]
+WINTER_NEW = [(_hm("09:00"), _hm("09:30")), (_hm("18:00"), _hm("18:30")), (_hm("22:00"), _hm("02:00"))]
+
+
+def test_plain_order_of_the_live_case_passes_through_overlaps():
+    """What 1.0.2 did: 1_start=09:00 first → 09:00–19:00 overlaps 06:00–11:00 (pool rejects it)."""
+    state = [list(iv) for iv in LIVE_OLD]
+    state[0][0] = _hm("09:00")
+    assert L.validate_schedule([tuple(iv) for iv in state])
+
+
+def test_safe_write_order_live_case_never_overlaps():
+    steps = L.plan_schedule_writes(LIVE_OLD, WINTER_NEW)
+    assert steps
+    final, seen = _apply_steps(LIVE_OLD, steps)
+    assert [tuple(iv) for iv in final] == WINTER_NEW
+    for schedule in seen:
+        assert L.validate_schedule(schedule) == [], schedule
+    assert len(steps) <= 8
+
+
+def test_safe_write_order_midnight_interval():
+    """The night block may cross midnight (user decision); the order stays overlap free."""
+    old = [(_hm("22:00"), _hm("02:00")), (_hm("09:00"), _hm("09:30")), (0, 0)]
+    new = [(_hm("21:00"), _hm("01:00")), (_hm("09:00"), _hm("09:30")), (_hm("18:00"), _hm("18:30"))]
+    steps = L.plan_schedule_writes(old, new)
+    final, seen = _apply_steps(old, steps)
+    assert [tuple(iv) for iv in final] == new
+    assert all(L.validate_schedule(s) == [] for s in seen)
+    # swapping blocks between slots across midnight
+    old = [(_hm("22:00"), _hm("02:00")), (_hm("09:00"), _hm("09:30")), (_hm("18:00"), _hm("18:30"))]
+    new = [(_hm("09:00"), _hm("09:30")), (_hm("18:00"), _hm("18:30")), (_hm("22:00"), _hm("02:00"))]
+    steps = L.plan_schedule_writes(old, new)
+    final, seen = _apply_steps(old, steps)
+    assert [tuple(iv) for iv in final] == new
+    assert all(L.validate_schedule(s) == [] for s in seen)
+
+
+def test_safe_write_order_nothing_to_do_and_invalid_start():
+    assert L.plan_schedule_writes(WINTER_NEW, WINTER_NEW) == []
+    # pool already has overlapping intervals: problems must never increase
+    bad = [(_hm("08:00"), _hm("12:00")), (_hm("10:00"), _hm("14:00")), (0, 0)]
+    steps = L.plan_schedule_writes(bad, WINTER_NEW)
+    final, seen = _apply_steps(bad, steps)
+    assert [tuple(iv) for iv in final] == WINTER_NEW
+    counts = [len(L.validate_schedule(bad))] + [len(L.validate_schedule(s)) for s in seen]
+    assert all(b <= a for a, b in zip(counts, counts[1:]))
+
+
+def test_safe_write_order_unknown_time():
+    raw = [(_hm("18:00"), None), (_hm("04:00"), _hm("06:00")), (_hm("06:00"), _hm("11:00"))]
+    current = [None, raw[1], raw[2]]
+    steps = L.plan_schedule_writes(current, WINTER_NEW, raw)
+    assert steps
+    state = [list(iv) for iv in raw]
+    for slot, fld, minutes in steps:
+        state[slot][0 if fld == "start" else 1] = minutes
+    assert [tuple(iv) for iv in state] == WINTER_NEW

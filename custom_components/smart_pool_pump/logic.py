@@ -156,6 +156,86 @@ def validate_schedule(intervals: Sequence[Optional[Interval]]) -> List[str]:
     return problems
 
 
+def plan_schedule_writes(
+    current: Sequence[Optional[Interval]],
+    desired: Sequence[Interval],
+    current_raw: Optional[Sequence[Tuple[Optional[int], Optional[int]]]] = None,
+) -> Optional[List[Tuple[int, str, int]]]:
+    """Order single-field writes so the pool never sees an overlapping schedule.
+
+    The Vistapool controller checks every single time write against the schedule
+    it has at that moment and rejects (reverts) a write that would make intervals
+    overlap. Writing start/end one by one in slot order can pass through such a
+    state (e.g. `1_start=09:00` while `1_end` is still 19:00 overlaps 06:00–11:00),
+    and then every later write is rejected too.
+
+    Returns the shortest list of (slot index, "start"|"end", minutes) writes from
+    `current` to `desired` where every intermediate schedule has no more problems
+    (overlaps / unknown times) than the one before it. Intermediate values may
+    collapse an interval to zero length (start = end, "unused"). Returns None if
+    no such order exists (the caller then writes in plain order).
+    `current_raw` gives the single fields when one of them is unknown (None).
+    """
+    n = len(desired)
+    raw: List[Tuple[Optional[int], Optional[int]]] = []
+    for i in range(n):
+        if current_raw is not None and i < len(current_raw):
+            raw.append(tuple(current_raw[i]))  # type: ignore[arg-type]
+        elif i < len(current) and current[i] is not None:
+            raw.append(tuple(current[i]))  # type: ignore[arg-type]
+        else:
+            raw.append((None, None))
+    start_state = tuple(v for pair in raw for v in pair)
+    goal = tuple(v for iv in desired for v in iv)
+    if start_state == goal:
+        return []
+
+    # Candidate values per field: current, target, and the values of the partner
+    # field (current and target) so an interval can be collapsed to zero length.
+    cands: List[List[int]] = []
+    for f in range(2 * n):
+        partner = f + 1 if f % 2 == 0 else f - 1
+        vals = [goal[f], goal[partner]]
+        for v in (start_state[f], start_state[partner]):
+            if v is not None:
+                vals.append(v)
+        cands.append(list(dict.fromkeys(vals)))
+
+    def problems(state: Tuple[Optional[int], ...]) -> int:
+        ivs: List[Optional[Interval]] = []
+        for i in range(n):
+            a, b = state[2 * i], state[2 * i + 1]
+            ivs.append(None if a is None or b is None else (a, b))
+        return len(validate_schedule(ivs))
+
+    from collections import deque
+
+    prev: dict = {start_state: None}
+    queue = deque([start_state])
+    while queue:
+        state = queue.popleft()
+        p_now = problems(state)
+        for f in range(2 * n):
+            for v in cands[f]:
+                if state[f] == v:
+                    continue
+                nxt = state[:f] + (v,) + state[f + 1:]
+                if nxt in prev or problems(nxt) > p_now:
+                    continue
+                prev[nxt] = (state, f, v)
+                if nxt == goal:
+                    steps: List[Tuple[int, str, int]] = []
+                    cur = nxt
+                    while prev[cur] is not None:
+                        before, field_idx, value = prev[cur]
+                        steps.append((field_idx // 2, "start" if field_idx % 2 == 0 else "end", value))
+                        cur = before
+                    steps.reverse()
+                    return steps
+                queue.append(nxt)
+    return None
+
+
 def pick_outdoor_source(
     candidates: Sequence[Tuple[str, Optional[float], Optional[datetime]]],
     now: datetime,

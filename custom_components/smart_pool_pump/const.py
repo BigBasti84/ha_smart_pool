@@ -61,6 +61,7 @@ CONF_PUMP_VERIFY_S = "pump_verify_seconds"
 CONF_HOLD_DURATION_MIN = "manual_hold_minutes"
 CONF_VERIFY_TIMEOUT_MIN = "verify_timeout_minutes"
 CONF_REAPPLY_AFTER_S = "reapply_after_seconds"
+CONF_VERIFY_SETTLE_S = "verify_settle_seconds"
 CONF_UPDATE_INTERVAL_MIN = "update_interval_minutes"
 CONF_BACKWASH_INTERVAL_SUMMER_DAYS = "backwash_interval_summer_days"
 CONF_BACKWASH_INTERVAL_WINTER_DAYS = "backwash_interval_winter_days"
@@ -110,6 +111,7 @@ DEFAULTS: dict[str, object] = {
     CONF_HOLD_DURATION_MIN: 120,
     CONF_VERIFY_TIMEOUT_MIN: 15,
     CONF_REAPPLY_AFTER_S: 120,
+    CONF_VERIFY_SETTLE_S: 90,
     CONF_UPDATE_INTERVAL_MIN: 1,
     CONF_BACKWASH_INTERVAL_SUMMER_DAYS: 10,
     CONF_BACKWASH_INTERVAL_WINTER_DAYS: 21,

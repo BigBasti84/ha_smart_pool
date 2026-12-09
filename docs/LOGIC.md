@@ -68,14 +68,29 @@ Only when one of these is true (otherwise the pool schedule is left alone):
 
 A rewrite writes only the values that differ, as one batch, and then verifies it (see below).
 
+**Write order (1.0.3).** The Vistapool controller checks every single time write against the schedule it has at
+that moment and rejects a write that would make intervals overlap; a rejected write shows the new value in HA for
+about 30 s and then the old value comes back. So the times are not written slot by slot: `logic.plan_schedule_writes`
+finds the shortest order of single writes in which no intermediate schedule overlaps (an interval may be collapsed
+to zero length on the way, e.g. `1_end=18:00` first). Intervals may cross midnight (user decision, e.g. 22:00–02:00).
+The speeds are written after the times, with a 2 s pause between schedule writes.
+If verification of a schedule fails (after one re-apply), the schedule is not rewritten again that day, except on a
+season/state change (no write loop).
+
 ## Writes, unavailability and verification
 
 - Only values that differ from the current state are written. Nothing is written before HA has fully started, and nothing in test mode.
 - Each write batch is verified. While the written entities are `unavailable`, the integration waits and records no errors.
-  When they are back, every written value is read back. If one still differs after `reapply_after_seconds` (120 s), it is written **once** more.
+  The state right after a write is optimistic (not yet confirmed by the cloud), so a batch counts as **verified** only
+  when `verify_settle_seconds` (90 s) have passed since the write and the values still match. After that it is watched
+  for one more settle time.
+- **Revert:** a value that showed the written value and then goes back (the pool rejected the write) → `verify_failed`
+  entry ("pool reverted the write"), the batch is written **once** more (schedule in safe order), then verified again.
+  A second revert → `verify_failed` + notification. A revert is never treated as a manual change.
+- When a value never showed the written value and still differs after `reapply_after_seconds` (120 s), it is written **once** more.
   If it is still wrong after `verify_timeout_minutes` (15 min), a notification is sent.
 - An entity in an unverified batch is not written again (no write storms).
-- Every batch result is an `unavailable/verified/failed` event in the decision log. `sensor.smart_pool_unavailability` shows the last, average and max unavailable time and time to verification over 30 days.
+- Every batch result is a `verified`, `reverted` or `failed` event. `sensor.smart_pool_unavailability` shows the last, average and max unavailable time and time to verification over 30 days.
 
 ## Manual changes → hold
 
@@ -85,6 +100,7 @@ A state change of the pump mode, the manual speed, or the switch counts as **man
 - Its context (or parent context) is one of our writes.
 - The new value equals a value we wrote to that entity within the verify window (Vistapool is cloud-polled, so our own writes come back with a fresh context).
 - It is the switch and the mode is not `manual` (in auto/heat the pool switches filtration itself), or a mode write of ours is still being verified.
+- It goes back to the value the entity had before a write of ours that is being verified (a revert, see above).
 
 A manual change starts a hold for `manual_hold_minutes` (120 min). Another manual change extends it.
 `button.smart_pool_cancel_manual_hold` ends it. After the hold, automatic control resumes.
@@ -102,7 +118,9 @@ The same entries go to the HA logbook on `sensor.smart_pool_status`.
 
 - Always logged: state changes, season/test-mode changes, manual change/hold end, frost override, schedule problems, notifications, verification results, re-applies and write failures.
 - Test mode: `would_set` for every value that would be written, with the reason. An unchanged `would_set` is repeated at most once per hour.
-- Detailed log on (test mode off): additionally every `set`.
+- Detailed log on (test mode off): additionally every `set` (also intermediate schedule values), the planned
+  `schedule_order`, and every state `report` of an entity being verified (with the seconds since the write), so the raw
+  write/report sequence is visible.
 
 ## Runtime and backwash
 
@@ -143,6 +161,7 @@ The same entries go to the HA logbook on `sensor.smart_pool_status`.
 | `manual_hold_minutes` | 120 | |
 | `verify_timeout_minutes` | 15 | unavailability grace and verify time |
 | `reapply_after_seconds` | 120 | |
+| `verify_settle_seconds` | 90 | a write counts as verified only after this time |
 | `update_interval_minutes` | 1 | periodic evaluation (state changes also trigger one) |
 | `backwash_interval_summer_days` / `_winter_days` | 10 / 21 | |
 

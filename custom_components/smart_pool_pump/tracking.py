@@ -72,16 +72,30 @@ class OwnWrites:
 
 @dataclass
 class PendingVerify:
-    """One batch of writes waiting for read-back."""
+    """One batch of writes waiting for read-back.
+
+    The state HA shows right after a write is optimistic (the Vistapool entity
+    sets it before the cloud confirms). A batch therefore counts as verified only
+    after `settle` has passed since the write and the values still match; a value
+    that matched and then changes back (the pool rejected the write) is a revert.
+    """
 
     written: Dict[str, str]
     written_at: datetime
     label: str = ""
+    previous: Dict[str, Optional[str]] = field(default_factory=dict)
     unavailable_since: Optional[datetime] = None
     unavailable_total_s: float = 0.0
     mismatch_since: Optional[datetime] = None
     reapplied: bool = False
     seen_unavailable: bool = False
+    seen_match: Set[str] = field(default_factory=set)
+    first_written_at: Optional[datetime] = None
+    verified_at: Optional[datetime] = None  # verified, still watched for a late revert
+
+    def __post_init__(self) -> None:
+        if self.first_written_at is None:
+            self.first_written_at = self.written_at
 
     def update(
         self,
@@ -89,11 +103,13 @@ class PendingVerify:
         states: Dict[str, Optional[str]],
         reapply_after: timedelta,
         timeout: timedelta,
+        settle: timedelta = timedelta(0),
     ) -> Tuple[str, List[str]]:
         """Return (action, entities).
 
-        action: "wait" (still unavailable or settling), "verified", "reapply"
-        (entities to write once more), "failed" (still wrong after timeout).
+        action: "wait" (still unavailable or settling), "verified", "reverted"
+        (values matched and then changed back), "reapply" (entities to write once
+        more), "failed" (still wrong after timeout).
         """
         unavailable = [e for e in self.written if states.get(e) is UNAVAILABLE]
         if unavailable:
@@ -108,8 +124,14 @@ class PendingVerify:
             self.unavailable_total_s += (now - self.unavailable_since).total_seconds()
             self.unavailable_since = None
         wrong = [e for e, v in self.written.items() if not values_equal(v, states.get(e))]
+        self.seen_match.update(e for e in self.written if e not in wrong)
+        reverted = [e for e in wrong if e in self.seen_match]
+        if reverted:
+            return "reverted", reverted
         if not wrong:
-            return "verified", []
+            if now - self.written_at >= settle:
+                return "verified", []
+            return "wait", []
         if self.mismatch_since is None:
             self.mismatch_since = now
         if now - self.written_at >= timeout:
@@ -120,8 +142,25 @@ class PendingVerify:
             return "reapply", wrong
         return "wait", wrong
 
+    def restart(self, now: datetime) -> None:
+        """Start a new verify window after a re-apply."""
+        self.reapplied = True
+        self.written_at = now
+        self.mismatch_since = None
+        self.seen_match = set()
+        self.verified_at = None
+
+    def is_revert(self, entity_id: str, new_value: Optional[str]) -> bool:
+        """True if `new_value` is the value the entity had before our write."""
+        if entity_id not in self.written or new_value is None:
+            return False
+        before = self.previous.get(entity_id)
+        return before is not None and values_equal(before, new_value) and not values_equal(
+            self.written[entity_id], new_value
+        )
+
     def elapsed_s(self, now: datetime) -> float:
-        return (now - self.written_at).total_seconds()
+        return (now - (self.first_written_at or self.written_at)).total_seconds()
 
     def unavailable_s(self, now: datetime) -> float:
         extra = (now - self.unavailable_since).total_seconds() if self.unavailable_since else 0.0
@@ -182,7 +221,10 @@ class UnavailabilityStats:
 
 
 def entities_in(pending: List[PendingVerify]) -> Set[str]:
+    """Entities still waiting for verification (verified batches that are only
+    watched for a late revert do not block new writes)."""
     out: Set[str] = set()
     for p in pending:
-        out.update(p.written)
+        if p.verified_at is None:
+            out.update(p.written)
     return out
