@@ -1,7 +1,9 @@
 # Smart Pool Pump
 
-Home Assistant custom integration to control a pool pump with winter-first logic,
-minimal hardware writes, and TEST MODE dry-run support.
+Home Assistant custom integration that controls a **Vistapool** pool pump: summer filtration
+via the pool's own schedule (volume and water temperature), PV heating, winter runtime and
+frost protection, robust against Vistapool cloud unavailability, with a test mode and a
+decision log. See `docs/LOGIC.md`.
 
 ## Installation with HACS
 
@@ -13,10 +15,11 @@ minimal hardware writes, and TEST MODE dry-run support.
 
 ## Repository Structure
 
-- `custom_components/smart_pool_pump/manifest.json`
-- `custom_components/smart_pool_pump/*`
+- `custom_components/smart_pool_pump/logic.py` – pure decision logic (unit tested)
+- `custom_components/smart_pool_pump/controller.py` – HA glue: inputs, writes, verification
+- `tests/` – pytest unit tests (`python -m pytest tests`)
+- `docs/LOGIC.md` – states, priorities, options, migration
 
 ## Notes
 
-- TEST MODE records planned changes without writing to hardware entities.
-- Winter logic currently implemented; summer logic is planned for later releases.
+- Test mode (`switch.smart_pool_test_mode`, on by default) logs every decision without writing to the pool.

@@ -2,6 +2,50 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased] – planned 1.0.0: rewrite for Vistapool
+
+Not released yet (no tag, `manifest.json` still 0.5.2). Planned as **1.0.0** (breaking: entities removed, config entry migrated to version 2).
+
+### Changed
+- Complete rewrite of `custom_components/smart_pool_pump/` for the Vistapool controller (built-in Vistapool integration). The logic is described in `docs/LOGIC.md`.
+- Priorities: frost protection > manual hold > season logic. Frost protection and the "no valid outdoor source" fallback are active in **both** seasons.
+- Summer: runtime from pool volume and water temperature (min/max), run through the pool's own schedule (mode `auto`, 3 intervals, speed `medium`) with two refill windows (09:00–09:30, 18:00–18:30). The schedule is rewritten only on bigger changes (threshold 60 min, at most once per day) or a state change. Max runtime: `manual` + off until midnight.
+- PV heating: mode `heat` while the solar excess entity is on (min on/off time 15 min). The heating target is written to `number.pool_heizung_mindesttemperatur` only when it differs.
+- Winter: 4 h at night (22:00, may cross midnight) plus the refill windows, mode `auto`, speed `slow`. Frost < 2 °C: `manual`/`slow`/on; ≤ −10 °C: `manual`/`medium`/on; hysteresis 1 °C.
+- Outdoor temperature chain: Netatmo → `weather.forecast_home` → garage thermometer; sources older than 120 min are invalid.
+- Unavailability of the Vistapool cloud is normal: no errors while it lasts, read-back verification afterwards, one re-apply, notification only after 15 min. Only differing values are written.
+- Manual changes at the pool or in the app start a manual hold (2 h, cancel button). Frost protection still keeps the pump running if the change would stop it.
+- Test mode (default **ON** after setup and after the migration) writes nothing and logs every decision. The detailed log adds every write and its verification.
+- The season select is now the single source of truth. A season change sets the new season's state immediately.
+- Backwash reminder: state `unknown` until the first "Backwash Done" (no date is stored silently).
+- Runtime is counted from `binary_sensor.pool_filtration`; all times use the HA time zone.
+- Config entry migrated to version 2 (mapping in `docs/LOGIC.md`). The options flow has 5 steps; all Vistapool entities are selectable with defaults. German translation added.
+- Unit tests (`tests/`, pytest) for the decision logic, write tracking and migration; they run in the Validate workflow.
+
+### Removed
+- Services `smart_pool_pump.set_season_mode`, `recalculate_now`, `run_now`.
+- The bundled dashboard `custom_components/smart_pool_pump/dashboard/dashboard.yaml`.
+- Volume-based summer control, cover/bather factors, the backwash sensor option, and the summer day start/end hours.
+
+### Dashboard notes
+- **Kept (same entity IDs/unique_ids):**
+  - `select.smart_pool_season_mode` – state `summer`/`winter`, now the single source of truth. The dashboard should switch from `input_boolean.wintermodus` to this select.
+  - `sensor.smart_pool_actual_runtime` – minutes today (now counted from `binary_sensor.pool_filtration`).
+  - `sensor.smart_pool_backwash_reminder` – attributes `days_remaining`, `interval_days`, `last_backwash_date` unchanged. **State** is now `due`/`ok`/`unknown`: `unknown` and `days_remaining: null` until the first press of the button.
+  - `button.smart_pool_backwash_done`.
+  - `select.smart_pool_summer_heating` – now in the config category (PV heating allowed on/off).
+- **New:**
+  - `sensor.smart_pool_status` – enum `summer_filtration`, `summer_heating`, `summer_idle`, `winter_normal`, `frost`, `frost_extreme`, `manual_hold`, `waiting_unavailable`. Attributes: `season`, `reason`, `test_mode`, `target_runtime`, `actual_runtime`, `active_schedule`, `planned_schedule`, `schedule_problems`, `next_schedule_change`, `outdoor_temp`, `outdoor_source`, `outdoor_skipped`, `water_temp`, `water_temp_at`, `frost_level`, `heating`, `max_runtime_reached`, `manual_hold_until`, `pool_available`, `pending_verifications`. Replaces `sensor.smart_pool_winter_state`, `sensor.smart_pool_summer_pump_state` and `sensor.smart_pool_target_runtime`. Logbook entries of the decision log are attached to this entity.
+  - `sensor.smart_pool_decision_log` – state = time of the newest entry; attribute `entries` (last 50, unrecorded; fields `at`, `action`, `entity`, `value`, `current`, `reason`, `verified`). Replaces `sensor.smart_pool_action_log`.
+  - `sensor.smart_pool_unavailability` (diagnostic, s) – attributes `events_30d`, `failed_30d`, `unavailable_last_s/avg_s/max_s`, `verified_last_s/avg_s/max_s`, `last_event`.
+  - `binary_sensor.smart_pool_manual_hold`, `sensor.smart_pool_manual_hold_until` (timestamp), `button.smart_pool_cancel_manual_hold`.
+  - `binary_sensor.smart_pool_pump_verified_running` (device class running; attributes `power_w`, `expected_running`).
+  - `switch.smart_pool_test_mode` (config, default on) – replaces `binary_sensor.smart_pool_test_mode`. `switch.smart_pool_detailed_log` (config, default off).
+- **Removed** (registry entries are deleted at setup): `sensor.smart_pool_winter_state`, `sensor.smart_pool_summer_pump_state`, `sensor.smart_pool_target_runtime` (→ `sensor.smart_pool_status` and its attributes), `sensor.smart_pool_actual_volume`, `sensor.smart_pool_target_volume`, `sensor.smart_pool_daily_summary`, `sensor.smart_pool_outdoor_temperature` (→ status attribute `outdoor_temp`), `sensor.smart_pool_pool_temperature` (→ status attribute `water_temp`), `sensor.smart_pool_planned_slots` (→ `planned_schedule`), `sensor.smart_pool_controller_update`, `sensor.smart_pool_action_log` (→ `sensor.smart_pool_decision_log`), `binary_sensor.smart_pool_test_mode` (→ `switch.smart_pool_test_mode`), `button.smart_pool_force_check`. Attribute `days_since_backwash` of the backwash reminder is removed.
+- **Check before installing:** on `wohnzimmer-display`, `HM.pool` reads `sensor.smart_pool_winter_state`, `sensor.smart_pool_summer_pump_state` and `sensor.smart_pool_target_runtime` (values never shown), and `homio_pool_body` lists `sensor.smart_pool_winter_state` in `triggers_update`. Remove these reads/triggers (or make sure the JS handles missing entities) and consider showing `sensor.smart_pool_status` instead.
+- Services removed: `smart_pool_pump.set_season_mode`, `recalculate_now`, `run_now` (not used on `wohnzimmer-display`).
+- Bundled dashboard YAML removed.
+
 ## [0.5.2] - 2026-12-09 – Process test release
 
 ### Changed

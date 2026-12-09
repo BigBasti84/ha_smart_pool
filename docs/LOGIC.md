@@ -1,0 +1,160 @@
+# Smart Pool Pump 1.0 – control logic
+
+The integration controls a **Vistapool** pool controller through its built-in HA entities.
+The decision is a pure function, `logic.decide(inputs, config) → Decision`, in `custom_components/smart_pool_pump/logic.py`
+(unit tests in `tests/`). `controller.py` collects the inputs, writes the result and verifies it.
+
+## Priorities
+
+1. **Frost protection** (summer and winter)
+2. **Manual hold** (a change made at the pool or in the Vistapool app)
+3. **Season logic** (summer or winter, from `select.smart_pool_season_mode`)
+
+Within summer, **max runtime** wins over everything except frost protection, including the refill windows and PV heating.
+
+## States (`sensor.smart_pool_status`)
+
+| State | When | What is written |
+|---|---|---|
+| `frost` | outdoor < frost temp (2 °C), or **no valid outdoor source** | mode `manual`, speed `slow`, switch on |
+| `frost_extreme` | outdoor ≤ extreme frost temp (−10 °C) | mode `manual`, speed `medium`, switch on |
+| `manual_hold` | a manual change was detected, hold not expired | nothing |
+| `summer_filtration` | summer, now inside a schedule interval | mode `auto`, schedule (speed `medium`), heating target |
+| `summer_heating` | summer, PV heating active | mode `heat`, schedule, heating target |
+| `summer_idle` | summer, outside the intervals, **or max runtime reached** | normally as summer_filtration; at max runtime: `manual` + switch off until midnight |
+| `winter_normal` | winter, no frost | mode `auto`, schedule (speed `slow`) |
+| `waiting_unavailable` | Vistapool entities unavailable (not in frost) | nothing until they are back |
+
+Test mode does not change the state; it is the `test_mode` attribute of the status sensor.
+
+**Hysteresis.** You leave frost only when outdoor ≥ frost temp + hysteresis (1 °C), and leave extreme frost only when outdoor ≥ extreme temp + hysteresis.
+After frost, the season state returns: mode `auto`, and the schedule is checked (the schedule is not changed during frost).
+
+**Frost and manual hold.** If the hold is active during frost and the pump still runs (manual + switch on, or another mode with filtration running), the hold is respected.
+If the manual change would stop the pump, frost protection sets `manual` + switch on. The user's speed is kept. This is logged as `frost_override`.
+
+## Outdoor temperature source chain
+
+`sensor.weather_station_netatmo_outdoor_temperatur` → `weather.forecast_home` (attribute `temperature`) → `sensor.thermometer_garage_temperatur`.
+A source is invalid when it is unavailable/unknown or its last report is older than the max age (120 min).
+The source in use and the skipped sources are the status attributes `outdoor_source` and `outdoor_skipped`.
+If no source is valid, the integration treats it as frost and sends a high-priority notification.
+
+## Summer
+
+- **Target runtime** = pool volume / flow at medium × 60 × (1 + 0.1 × (water − 20 °C)), with the factor limited to 0.5…3.
+  The result is limited to min/max runtime. Without a trusted water temperature, the factor is 1.
+- **Water temperature** is trusted only after the pump has been running for `pool_temp_settle_minutes`. The last trusted value is persisted, so there is no priming run after a restart.
+- **Schedule (pool's own, mode `auto`)**: the run starts at refill window 1 and continues past it. If it reaches refill window 2, the two merge. Refill window 2 is always included.
+  The total (union) is the target runtime. Unused intervals are 00:00–00:00. All interval speeds are `medium`.
+- **PV heating**: when the solar excess entity is on (and `select.smart_pool_summer_heating` = on), the mode is `heat`; otherwise `auto`.
+  A minimum on/off time (15 min) prevents flapping. `number.pool_heizung_mindesttemperatur` is set to the heating target only when it differs. Heating runtime counts as filtration runtime.
+- **Max runtime** reached (runtime today ≥ max): `manual` + switch off for the rest of the day. At midnight the runtime resets and the mode returns to `auto`.
+
+## Winter
+
+- A night block of the winter runtime (240 min) starting at 22:00 (it may cross midnight), plus the refill windows. Mode `auto`, interval speeds `slow`.
+
+## When the schedule is rewritten
+
+Only when one of these is true (otherwise the pool schedule is left alone):
+
+1. The season was changed with the select (a state change: always, immediately).
+2. The schedule on the pool is invalid: overlapping intervals or an unknown time. This also covers intervals set by hand.
+   The problems are logged and shown as the status attribute `schedule_problems`. The schedule is rewritten only while the integration is in control, not during a manual hold.
+3. A used interval has the wrong speed for the season (for example the winter schedule is still active in summer).
+4. A refill window is not covered by the schedule (for example after the windows were changed in the options).
+5. The total runtime differs by more than the threshold (60 min). This rewrite happens at most once per day.
+
+A rewrite writes only the values that differ, as one batch, and then verifies it (see below).
+
+## Writes, unavailability and verification
+
+- Only values that differ from the current state are written. Nothing is written before HA has fully started, and nothing in test mode.
+- Each write batch is verified. While the written entities are `unavailable`, the integration waits and records no errors.
+  When they are back, every written value is read back. If one still differs after `reapply_after_seconds` (120 s), it is written **once** more.
+  If it is still wrong after `verify_timeout_minutes` (15 min), a notification is sent.
+- An entity in an unverified batch is not written again (no write storms).
+- Every batch result is an `unavailable/verified/failed` event in the decision log. `sensor.smart_pool_unavailability` shows the last, average and max unavailable time and time to verification over 30 days.
+
+## Manual changes → hold
+
+A state change of the pump mode, the manual speed, or the switch counts as **manual** unless one of these applies:
+
+- It comes from or goes to `unavailable`/`unknown`.
+- Its context (or parent context) is one of our writes.
+- The new value equals a value we wrote to that entity within the verify window (Vistapool is cloud-polled, so our own writes come back with a fresh context).
+- It is the switch and the mode is not `manual` (in auto/heat the pool switches filtration itself), or a mode write of ours is still being verified.
+
+A manual change starts a hold for `manual_hold_minutes` (120 min). Another manual change extends it.
+`button.smart_pool_cancel_manual_hold` ends it. After the hold, automatic control resumes.
+
+## Pump running check
+
+In frost, and for 5 minutes after the integration switched the pump on, `sensor.pool_pumpe_leistung` must reach `pump_min_power_w` (150 W) within `pump_verify_seconds` (60 s).
+If it does not, the pump state is re-applied once and checked again. If it still fails, a high-priority notification is sent and the state is re-applied on every check.
+In test mode there is only a normal notification and no write. Shown as `binary_sensor.smart_pool_pump_verified_running`.
+
+## Decision log
+
+`sensor.smart_pool_decision_log`, attribute `entries` (the last 50, not recorded). Fields: `at`, `action`, `entity`, `value`, `current`, `reason`, `verified`.
+The same entries go to the HA logbook on `sensor.smart_pool_status`.
+
+- Always logged: state changes, season/test-mode changes, manual change/hold end, frost override, schedule problems, notifications, verification results, re-applies and write failures.
+- Test mode: `would_set` for every value that would be written, with the reason. An unchanged `would_set` is repeated at most once per hour.
+- Detailed log on (test mode off): additionally every `set`.
+
+## Runtime and backwash
+
+- The runtime today is counted from `binary_sensor.pool_filtration` (on = running). It resets at local midnight and is persisted.
+- Backwash reminder: interval summer 10 d / winter 21 d. It is reset only by `button.smart_pool_backwash_done`. With no stored date, the state is `unknown` (no date is stored silently).
+
+## Config options (options flow) and defaults
+
+| Key | Default | Meaning |
+|---|---|---|
+| `pump_mode_select_entity` | `select.pool_pumpenmodus` | pump mode |
+| `pump_switch_entity` | `switch.pool_filtration_2` | pump on/off (manual mode only) |
+| `pump_speed_select_entity` | `select.pool_pumpendrehzahl` | manual speed |
+| `interval{1,2,3}_start_entity` / `_end_entity` | `time.pool_filtrationsintervall_{n}_start` / `_ende` | schedule |
+| `interval{1,2,3}_speed_entity` | `select.pool_filtrationstimergeschwindigkeit_{n}` | interval speeds |
+| `heat_target_number_entity` | `number.pool_heizung_mindesttemperatur` | heating minimum temperature |
+| `pump_running_sensor_entity` | `binary_sensor.pool_filtration` | runtime counting |
+| `pool_temp_sensor_entity` | `sensor.pool_temperatur` | water temperature |
+| `pump_power_sensor_entity` | `sensor.pool_pumpe_leistung` | pump running check |
+| `outdoor_temp_sensor_entity` | `sensor.weather_station_netatmo_outdoor_temperatur` | source 1 |
+| `outdoor_weather_entity` | `weather.forecast_home` | fallback 1 (attribute `temperature`) |
+| `outdoor_temp_fallback_sensor_entity` | `sensor.thermometer_garage_temperatur` | fallback 2 |
+| `outdoor_max_age_minutes` | 120 | source invalid when older |
+| `solar_excess_sensor_entity` | `binary_sensor.pv_excess_control_pool_heating_active` | PV heating allowed |
+| `notify_service` | empty | e.g. `notify.mobile_app_x`; persistent notifications always |
+| `pool_volume_m3` | 45 | |
+| `flow_medium_m3h` | 6.0 | flow at speed medium |
+| `summer_min_runtime_minutes` / `summer_max_runtime_minutes` | 120 / 720 | |
+| `refill_1_start`–`refill_2_end` | 09:00–09:30, 18:00–18:30 | refill windows (both seasons) |
+| `schedule_change_threshold_minutes` | 60 | |
+| `heat_target_temp_c` | 31 | written to the heating number (step 1 °C) |
+| `heat_min_switch_minutes` | 15 | |
+| `pool_temp_settle_minutes` | 5 | |
+| `winter_runtime_minutes` | 240 | |
+| `winter_night_start` | 22:00 | |
+| `frost_temp_c` / `extreme_frost_temp_c` / `frost_hysteresis_c` | 2.0 / −10.0 / 1.0 | |
+| `pump_min_power_w` / `pump_verify_seconds` | 150 / 60 | |
+| `manual_hold_minutes` | 120 | |
+| `verify_timeout_minutes` | 15 | unavailability grace and verify time |
+| `reapply_after_seconds` | 120 | |
+| `update_interval_minutes` | 1 | periodic evaluation (state changes also trigger one) |
+| `backwash_interval_summer_days` / `_winter_days` | 10 / 21 | |
+
+Runtime settings (stored, not options): season, summer heating on/off, **test mode (default ON)**, detailed log (default off).
+
+## Config entry migration (v1 → v2)
+
+`async_migrate_entry` → `migration.migrate_v1_data` (unit test `tests/test_migration.py`, with the shape of the live 0.5.2 entry):
+
+- **Kept:** pump switch, mode select, running sensor, outdoor sensor, outdoor fallback sensor (becomes fallback 2), pool temp sensor, solar excess sensor, notify service, pool volume, summer min/max runtime, winter runtime, frost/extreme frost temperature, backwash intervals, slot time/speed entities (→ interval entities).
+- **Converted:** flow at medium = v1 `summer_pump_flow_m3h` × `pump_flow_factor_medium` (12 × 50 % = 6 m³/h); heating target = v1 `summer_heat_target_temp_c` rounded to whole °C (31.5 → 32).
+- **Not migrated (new defaults):** `pump_speed_select_entity` (v1 pointed at `select.pool_filtrationstimergeschwindigkeit_1`; now the manual speed select), the refill windows (spec defaults 09:00 and 18:00 instead of the v1 "mandatory windows"), the update interval (1 min), the new options.
+- **Dropped:** `backwash_sensor_entity`, `summer_day_start/end_hour`, `volume_hysteresis_m3`, cover/bather factors, flow factors, `winter_filtration_speed_level`, `summer_heat_hysteresis_c`, the mode/speed option strings, `test_mode` (now a switch, ON after the migration).
+- **Stored data:** the old store `smart_pool_pump_<entry>_runtime` is read once: `last_backwash_date`, and the runtime if it is from today.
+- **Entity registry:** at setup, every registry entry of this config entry that 1.0 does not create is removed (see the CHANGELOG Dashboard notes).

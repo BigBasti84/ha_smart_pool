@@ -1,153 +1,170 @@
-"""Constants for Smart Pool."""
+"""Constants for Smart Pool Pump (Vistapool)."""
 
 from __future__ import annotations
 
 DOMAIN = "smart_pool_pump"
+PLATFORMS = ["sensor", "binary_sensor", "select", "button", "switch"]
 
-PLATFORMS = ["sensor", "binary_sensor", "select", "button"]
+CONFIG_VERSION = 2
 
-MODE_SUMMER = "summer"
-MODE_WINTER = "winter"
-SEASON_OPTIONS = [MODE_WINTER, MODE_SUMMER]
+DEVICE_NAME = "Smart Pool"
 
-SUMMER_HEATING_ON = "on"
-SUMMER_HEATING_OFF = "off"
-SUMMER_HEATING_OPTIONS = [SUMMER_HEATING_ON, SUMMER_HEATING_OFF]
-
-WINTER_STATE_NORMAL = "normal"
-WINTER_STATE_FREEZE = "freeze"
-WINTER_STATE_EXTREME = "extreme_freeze"
-WINTER_STATE_WAITING_FOR_DATA = "waiting_for_sensors"
-
-# Core entities
-CONF_PUMP_SWITCH = "pump_switch_entity"
+# ---------------------------------------------------------------------------
+# Config keys – Vistapool hardware
+# ---------------------------------------------------------------------------
 CONF_PUMP_MODE_SELECT = "pump_mode_select_entity"
+CONF_PUMP_SWITCH = "pump_switch_entity"
 CONF_PUMP_SPEED_SELECT = "pump_speed_select_entity"
+CONF_INTERVAL_STARTS = ("interval1_start_entity", "interval2_start_entity", "interval3_start_entity")
+CONF_INTERVAL_ENDS = ("interval1_end_entity", "interval2_end_entity", "interval3_end_entity")
+CONF_INTERVAL_SPEEDS = ("interval1_speed_entity", "interval2_speed_entity", "interval3_speed_entity")
+CONF_HEAT_TARGET_NUMBER = "heat_target_number_entity"
 CONF_PUMP_RUNNING_SENSOR = "pump_running_sensor_entity"
-CONF_OUTDOOR_TEMP_SENSOR = "outdoor_temp_sensor_entity"
-CONF_OUTDOOR_TEMP_FALLBACK_SENSOR = "outdoor_temp_fallback_sensor_entity"
 CONF_POOL_TEMP_SENSOR = "pool_temp_sensor_entity"
+CONF_PUMP_POWER_SENSOR = "pump_power_sensor_entity"
+
+# Sources
+CONF_OUTDOOR_TEMP_SENSOR = "outdoor_temp_sensor_entity"
+CONF_OUTDOOR_WEATHER = "outdoor_weather_entity"
+CONF_OUTDOOR_TEMP_FALLBACK_SENSOR = "outdoor_temp_fallback_sensor_entity"
+CONF_OUTDOOR_MAX_AGE_MIN = "outdoor_max_age_minutes"
 CONF_SOLAR_EXCESS_SENSOR = "solar_excess_sensor_entity"
-CONF_BACKWASH_SENSOR = "backwash_sensor_entity"
-
-# Pump schedule entities (3 slots from/to)
-CONF_SLOT1_START = "slot1_start_entity"
-CONF_SLOT1_END = "slot1_end_entity"
-CONF_SLOT2_START = "slot2_start_entity"
-CONF_SLOT2_END = "slot2_end_entity"
-CONF_SLOT3_START = "slot3_start_entity"
-CONF_SLOT3_END = "slot3_end_entity"
-CONF_SLOT1_SPEED_SELECT = "slot1_speed_select_entity"
-CONF_SLOT2_SPEED_SELECT = "slot2_speed_select_entity"
-CONF_SLOT3_SPEED_SELECT = "slot3_speed_select_entity"
-
-# Single speed level used for all three winter filtration slots (replaces per-slot settings).
-CONF_WINTER_FILTRATION_SPEED_LEVEL = "winter_filtration_speed_level"
-
-SPEED_LEVEL_LOW = "Slow"
-SPEED_LEVEL_MEDIUM = "Medium"
-SPEED_LEVEL_HIGH = "High"
-SPEED_LEVEL_OPTIONS = [SPEED_LEVEL_LOW, SPEED_LEVEL_MEDIUM, SPEED_LEVEL_HIGH]
-
-SLOT_ENTITY_KEYS = [
-    CONF_SLOT1_START,
-    CONF_SLOT1_END,
-    CONF_SLOT2_START,
-    CONF_SLOT2_END,
-    CONF_SLOT3_START,
-    CONF_SLOT3_END,
-]
-
-# Pump mode and speed option strings in the hardware select entities
-CONF_PUMP_MODE_HEAT_VALUE = "pump_mode_heat_value"
-CONF_PUMP_MODE_AUTO_VALUE = "pump_mode_auto_value"
-CONF_PUMP_MODE_MANUAL_VALUE = "pump_mode_manual_value"
-CONF_PUMP_SPEED_LOW_VALUE = "pump_speed_low_value"
-CONF_PUMP_SPEED_MEDIUM_VALUE = "pump_speed_medium_value"
-CONF_PUMP_SPEED_HIGH_VALUE = "pump_speed_high_value"
-
-# Runtime logic
-CONF_WINTER_MIN_RUNTIME_MIN = "winter_min_runtime_minutes"
-CONF_FREEZE_TEMP_C = "freeze_temp_c"
-CONF_EXTREME_FREEZE_TEMP_C = "extreme_freeze_temp_c"
-CONF_SUMMER_POOL_VOLUME_M3 = "summer_pool_volume_m3"
-CONF_SUMMER_PUMP_FLOW_M3H = "summer_pump_flow_m3h"
-CONF_PUMP_FLOW_FACTOR_MEDIUM = "pump_flow_factor_medium"
-CONF_PUMP_FLOW_FACTOR_LOW = "pump_flow_factor_low"
-CONF_SUMMER_COVER_REDUCTION_PCT = "summer_cover_reduction_pct"
-CONF_SUMMER_BATHER_LOAD_FACTOR = "summer_bather_load_factor"
-CONF_SUMMER_MIN_RUNTIME_MIN = "summer_min_runtime_minutes"
-CONF_SUMMER_MAX_RUNTIME_MIN = "summer_max_runtime_minutes"
-CONF_SUMMER_HEAT_TARGET_TEMP_C = "summer_heat_target_temp_c"
-CONF_SUMMER_HEAT_HYSTERESIS_C = "summer_heat_hysteresis_c"
-CONF_UPDATE_INTERVAL_MIN = "update_interval_minutes"
-CONF_TEST_MODE = "test_mode"
 CONF_NOTIFY_SERVICE = "notify_service"
 
-DEFAULT_WINTER_MIN_RUNTIME_MIN = 240
-DEFAULT_FREEZE_TEMP_C = 2.0
-DEFAULT_EXTREME_FREEZE_TEMP_C = -10.0
-DEFAULT_SUMMER_POOL_VOLUME_M3 = 45.0
-DEFAULT_SUMMER_PUMP_FLOW_M3H = 12.0
-DEFAULT_PUMP_FLOW_FACTOR_MEDIUM: float = 0.50
-DEFAULT_PUMP_FLOW_FACTOR_LOW: float = 0.25
-DEFAULT_SUMMER_COVER_REDUCTION_PCT = 20.0
-DEFAULT_SUMMER_BATHER_LOAD_FACTOR = 1.0
-DEFAULT_SUMMER_MIN_RUNTIME_MIN = 120
-DEFAULT_SUMMER_MAX_RUNTIME_MIN = 720
-DEFAULT_SUMMER_HEAT_TARGET_TEMP_C = 31.5
-DEFAULT_SUMMER_HEAT_HYSTERESIS_C = 0.5
-DEFAULT_FREEZE_HYSTERESIS_C = 1.0   # must rise this many °C above a threshold before leaving that state
-DEFAULT_UPDATE_INTERVAL_MIN = 5
-DEFAULT_TEST_MODE = True
-DEFAULT_NOTIFY_SERVICE = ""
+# Summer
+CONF_POOL_VOLUME_M3 = "pool_volume_m3"
+CONF_FLOW_MEDIUM_M3H = "flow_medium_m3h"
+CONF_SUMMER_MIN_RUNTIME_MIN = "summer_min_runtime_minutes"
+CONF_SUMMER_MAX_RUNTIME_MIN = "summer_max_runtime_minutes"
+CONF_REFILL_1_START = "refill_1_start"
+CONF_REFILL_1_END = "refill_1_end"
+CONF_REFILL_2_START = "refill_2_start"
+CONF_REFILL_2_END = "refill_2_end"
+CONF_SCHEDULE_THRESHOLD_MIN = "schedule_change_threshold_minutes"
+CONF_HEAT_TARGET_C = "heat_target_temp_c"
+CONF_HEAT_MIN_SWITCH_MIN = "heat_min_switch_minutes"
+CONF_POOL_TEMP_SETTLE_MIN = "pool_temp_settle_minutes"
 
-DEFAULT_PUMP_MODE_HEAT_VALUE = "Heat"
-DEFAULT_PUMP_MODE_AUTO_VALUE = "Auto"
-DEFAULT_PUMP_MODE_MANUAL_VALUE = "Manual"
-DEFAULT_PUMP_SPEED_LOW_VALUE = "Slow"
-DEFAULT_PUMP_SPEED_MEDIUM_VALUE = "Medium"
-DEFAULT_PUMP_SPEED_HIGH_VALUE = "High"
+# Winter / frost
+CONF_WINTER_RUNTIME_MIN = "winter_runtime_minutes"
+CONF_WINTER_NIGHT_START = "winter_night_start"
+CONF_FROST_TEMP_C = "frost_temp_c"
+CONF_EXTREME_FROST_TEMP_C = "extreme_frost_temp_c"
+CONF_FROST_HYSTERESIS_C = "frost_hysteresis_c"
+CONF_PUMP_MIN_POWER_W = "pump_min_power_w"
+CONF_PUMP_VERIFY_S = "pump_verify_seconds"
 
-DEFAULT_WINTER_FILTRATION_SPEED_LEVEL = SPEED_LEVEL_LOW
-
-DEFAULT_SEASON_MODE = MODE_WINTER
-
-# Physical pump flow rates per speed level (m³/h).
-# Heat mode forces Slow hardware regardless of the display value.
-FLOW_RATE_HIGH_M3H: float = 8.0
-FLOW_RATE_MEDIUM_M3H: float = 4.0
-FLOW_RATE_LOW_M3H: float = 2.0
-FLOW_RATE_HEAT_M3H: float = 2.0  # Heat mode: Medium displayed, Slow hardware
-
-# Summer volume-based control (v0.3+)
-CONF_VOLUME_HYSTERESIS_M3 = "volume_hysteresis_m3"
-CONF_SUMMER_MANDATORY_1_START = "summer_mandatory_1_start"
-CONF_SUMMER_MANDATORY_1_END = "summer_mandatory_1_end"
-CONF_SUMMER_MANDATORY_2_START = "summer_mandatory_2_start"
-CONF_SUMMER_MANDATORY_2_END = "summer_mandatory_2_end"
-
-DEFAULT_VOLUME_HYSTERESIS_M3: float = 0.5
-DEFAULT_SUMMER_MANDATORY_1_START = "09:00"
-DEFAULT_SUMMER_MANDATORY_1_END = "09:30"
-DEFAULT_SUMMER_MANDATORY_2_START = "19:00"
-DEFAULT_SUMMER_MANDATORY_2_END = "19:30"
-
-CONF_SUMMER_DAY_START_HOUR = "summer_day_start_hour"
-CONF_SUMMER_DAY_END_HOUR = "summer_day_end_hour"
-DEFAULT_SUMMER_DAY_START_HOUR: int = 8
-DEFAULT_SUMMER_DAY_END_HOUR: int = 20
-
-# Optional input_boolean to track solar-heating power consumption.
-# When configured, the scheduler turns it on/off in sync with the "heat" pump state.
-CONF_HEATING_TRACKING_BOOLEAN = "heating_tracking_boolean"
-
-# Backwash reminder intervals (in days)
+# Timing / behaviour
+CONF_HOLD_DURATION_MIN = "manual_hold_minutes"
+CONF_VERIFY_TIMEOUT_MIN = "verify_timeout_minutes"
+CONF_REAPPLY_AFTER_S = "reapply_after_seconds"
+CONF_UPDATE_INTERVAL_MIN = "update_interval_minutes"
 CONF_BACKWASH_INTERVAL_SUMMER_DAYS = "backwash_interval_summer_days"
 CONF_BACKWASH_INTERVAL_WINTER_DAYS = "backwash_interval_winter_days"
-DEFAULT_BACKWASH_INTERVAL_SUMMER_DAYS: int = 10
-DEFAULT_BACKWASH_INTERVAL_WINTER_DAYS: int = 21
 
-# Runtime storage keys in hass.data
-DATA_COORDINATOR = "coordinator"
-DATA_SCHEDULER = "scheduler"
+DEFAULTS: dict[str, object] = {
+    CONF_PUMP_MODE_SELECT: "select.pool_pumpenmodus",
+    CONF_PUMP_SWITCH: "switch.pool_filtration_2",
+    CONF_PUMP_SPEED_SELECT: "select.pool_pumpendrehzahl",
+    CONF_INTERVAL_STARTS[0]: "time.pool_filtrationsintervall_1_start",
+    CONF_INTERVAL_STARTS[1]: "time.pool_filtrationsintervall_2_start",
+    CONF_INTERVAL_STARTS[2]: "time.pool_filtrationsintervall_3_start",
+    CONF_INTERVAL_ENDS[0]: "time.pool_filtrationsintervall_1_ende",
+    CONF_INTERVAL_ENDS[1]: "time.pool_filtrationsintervall_2_ende",
+    CONF_INTERVAL_ENDS[2]: "time.pool_filtrationsintervall_3_ende",
+    CONF_INTERVAL_SPEEDS[0]: "select.pool_filtrationstimergeschwindigkeit_1",
+    CONF_INTERVAL_SPEEDS[1]: "select.pool_filtrationstimergeschwindigkeit_2",
+    CONF_INTERVAL_SPEEDS[2]: "select.pool_filtrationstimergeschwindigkeit_3",
+    CONF_HEAT_TARGET_NUMBER: "number.pool_heizung_mindesttemperatur",
+    CONF_PUMP_RUNNING_SENSOR: "binary_sensor.pool_filtration",
+    CONF_POOL_TEMP_SENSOR: "sensor.pool_temperatur",
+    CONF_PUMP_POWER_SENSOR: "sensor.pool_pumpe_leistung",
+    CONF_OUTDOOR_TEMP_SENSOR: "sensor.weather_station_netatmo_outdoor_temperatur",
+    CONF_OUTDOOR_WEATHER: "weather.forecast_home",
+    CONF_OUTDOOR_TEMP_FALLBACK_SENSOR: "sensor.thermometer_garage_temperatur",
+    CONF_OUTDOOR_MAX_AGE_MIN: 120,
+    CONF_SOLAR_EXCESS_SENSOR: "binary_sensor.pv_excess_control_pool_heating_active",
+    CONF_NOTIFY_SERVICE: "",
+    CONF_POOL_VOLUME_M3: 45.0,
+    CONF_FLOW_MEDIUM_M3H: 6.0,
+    CONF_SUMMER_MIN_RUNTIME_MIN: 120,
+    CONF_SUMMER_MAX_RUNTIME_MIN: 720,
+    CONF_REFILL_1_START: "09:00",
+    CONF_REFILL_1_END: "09:30",
+    CONF_REFILL_2_START: "18:00",
+    CONF_REFILL_2_END: "18:30",
+    CONF_SCHEDULE_THRESHOLD_MIN: 60,
+    CONF_HEAT_TARGET_C: 31,
+    CONF_HEAT_MIN_SWITCH_MIN: 15,
+    CONF_POOL_TEMP_SETTLE_MIN: 5,
+    CONF_WINTER_RUNTIME_MIN: 240,
+    CONF_WINTER_NIGHT_START: "22:00",
+    CONF_FROST_TEMP_C: 2.0,
+    CONF_EXTREME_FROST_TEMP_C: -10.0,
+    CONF_FROST_HYSTERESIS_C: 1.0,
+    CONF_PUMP_MIN_POWER_W: 150,
+    CONF_PUMP_VERIFY_S: 60,
+    CONF_HOLD_DURATION_MIN: 120,
+    CONF_VERIFY_TIMEOUT_MIN: 15,
+    CONF_REAPPLY_AFTER_S: 120,
+    CONF_UPDATE_INTERVAL_MIN: 1,
+    CONF_BACKWASH_INTERVAL_SUMMER_DAYS: 10,
+    CONF_BACKWASH_INTERVAL_WINTER_DAYS: 21,
+}
+
+# Hardware option values (Vistapool)
+MODE_MANUAL = "manual"
+MODE_AUTO = "auto"
+MODE_HEAT = "heat"
+SPEED_SLOW = "slow"
+SPEED_MEDIUM = "medium"
+SPEED_HIGH = "high"
+
+# Season
+SEASON_SUMMER = "summer"
+SEASON_WINTER = "winter"
+SEASON_OPTIONS = [SEASON_WINTER, SEASON_SUMMER]
+DEFAULT_SEASON = SEASON_WINTER
+
+HEATING_ON = "on"
+HEATING_OFF = "off"
+HEATING_OPTIONS = [HEATING_ON, HEATING_OFF]
+
+# Signal sent once per tick to all entities of an entry
+SIGNAL_UPDATE = "smart_pool_pump_update_{}"
+
+# Keys kept from v0.x (dashboards use them) – unique_ids must not change
+UID_SEASON = "smart_pool_season_mode"
+UID_HEATING = "smart_pool_summer_heating"
+UID_ACTUAL_RUNTIME = "smart_pool_actual_runtime"
+UID_BACKWASH = "smart_pool_backwash_reminder"
+UID_BACKWASH_DONE = "smart_pool_backwash_done"
+# New in 1.0.0
+UID_STATUS = "smart_pool_status"
+UID_DECISION_LOG = "smart_pool_decision_log"
+UID_UNAVAILABILITY = "smart_pool_unavailability"
+UID_HOLD_UNTIL = "smart_pool_manual_hold_until"
+UID_HOLD_ACTIVE = "smart_pool_manual_hold"
+UID_PUMP_VERIFIED = "smart_pool_pump_verified_running"
+UID_CANCEL_HOLD = "smart_pool_cancel_manual_hold"
+UID_TEST_MODE = "smart_pool_test_mode_switch"
+UID_DETAILED_LOG = "smart_pool_detailed_log"
+
+# (platform, unique_id) of every entity this version creates. Registry entries of
+# this config entry that are not listed here are removed at setup (old v0.x entities).
+CURRENT_ENTITIES = {
+    ("select", UID_SEASON),
+    ("select", UID_HEATING),
+    ("sensor", UID_ACTUAL_RUNTIME),
+    ("sensor", UID_BACKWASH),
+    ("button", UID_BACKWASH_DONE),
+    ("sensor", UID_STATUS),
+    ("sensor", UID_DECISION_LOG),
+    ("sensor", UID_UNAVAILABILITY),
+    ("sensor", UID_HOLD_UNTIL),
+    ("binary_sensor", UID_HOLD_ACTIVE),
+    ("binary_sensor", UID_PUMP_VERIFIED),
+    ("button", UID_CANCEL_HOLD),
+    ("switch", UID_TEST_MODE),
+    ("switch", UID_DETAILED_LOG),
+}

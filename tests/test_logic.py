@@ -1,0 +1,267 @@
+"""Unit tests for the pure decision logic (logic.py)."""
+
+from datetime import datetime, timedelta
+
+import pytest
+
+from conftest import logic as L
+
+CFG = L.LogicConfig()
+NOON = datetime(2026, 7, 1, 12, 0)
+
+
+def inputs(**kw):
+    base = dict(
+        now=NOON,
+        season="summer",
+        outdoor_temp=20.0,
+        water_temp=20.0,
+        runtime_today=0.0,
+        pv_active=False,
+        heating_enabled=True,
+        hold_active=False,
+    )
+    base.update(kw)
+    return L.LogicInputs(**base)
+
+
+def with_active(inp, schedule, speed):
+    inp.active_schedule = schedule
+    inp.active_speeds = [speed] * 3
+    return inp
+
+
+# --- time helpers -----------------------------------------------------------
+def test_parse_and_format():
+    assert L.parse_hhmm("09:30") == 570
+    assert L.parse_hhmm("22:00:00") == 1320
+    assert L.parse_hhmm("unknown") is None
+    assert L.parse_hhmm("25:00") is None
+    assert L.fmt_time(1320) == "22:00:00"
+    assert L.fmt_time(1440) == "00:00:00"
+
+
+def test_merge_blocks_midnight_and_overlap():
+    merged = L.merge_blocks([(1320, 120), (540, 570), (1080, 1110)])
+    assert merged == [(540, 570), (1080, 1110), (1320, 120)]
+    assert L.merge_blocks([(540, 700), (600, 800)]) == [(540, 800), (0, 0), (0, 0)]
+    # more blocks than slots: smallest gap closed, no runtime lost
+    merged = L.merge_blocks([(0, 10), (20, 30), (100, 110), (500, 510)])
+    assert len(merged) == 3 and L.total_minutes(merged) >= 40
+
+
+def test_validate_schedule_detects_overlap_and_unknown():
+    assert L.validate_schedule([(540, 600), (1080, 1110), (0, 0)]) == []
+    assert "overlap" in L.validate_schedule([(540, 600), (590, 700), (0, 0)])[0]
+    assert "overlap" in L.validate_schedule([(1320, 120), (60, 90), (0, 0)])[0]
+    assert "unknown" in L.validate_schedule([None, (0, 0), (0, 0)])[0]
+    # unused (start == end) intervals never overlap
+    assert L.validate_schedule([(0, 0), (0, 0), (540, 600)]) == []
+
+
+# --- summer runtime -----------------------------------------------------------
+def test_summer_runtime_rule_of_thumb():
+    # 45 m³ / 6 m³/h = 7.5 h at 20 °C
+    assert L.summer_target_runtime(CFG, 20.0) == 450
+    # warmer water -> more runtime (25 °C: factor 1.5)
+    assert L.summer_target_runtime(CFG, 25.0) == 675
+    # unknown water temperature -> factor 1
+    assert L.summer_target_runtime(CFG, None) == 450
+    # limits
+    assert L.summer_target_runtime(CFG, 35.0) == CFG.summer_max_runtime
+    assert L.summer_target_runtime(L.LogicConfig(pool_volume_m3=5), 10.0) == CFG.summer_min_runtime
+
+
+def test_summer_schedule_contains_refill_windows_and_target():
+    for target in (60, 120, 450, 540, 675, 720, 1000):
+        sched = L.build_summer_schedule(CFG, target)
+        assert len(sched) == 3
+        assert L.validate_schedule(sched) == []
+        for win in CFG.refill_windows:
+            assert any(L.covers(iv, win) for iv in sched)
+        assert L.total_minutes(sched) == max(target, 60)
+
+
+def test_summer_schedule_runtime_follows_first_window():
+    sched = L.build_summer_schedule(CFG, 450)
+    assert sched[0] == (540, 540 + 420)  # 09:00–16:00
+    assert sched[1] == (1080, 1110)  # 18:00–18:30
+
+
+def test_summer_decision_auto_with_medium_schedule():
+    d = L.decide(inputs(), CFG)
+    assert d.status == L.STATUS_SUMMER_FILTRATION
+    assert d.mode == "auto" and d.switch is None
+    assert d.schedule_speed == "medium" and d.schedule is not None
+    assert d.heat_target == CFG.heat_target_c
+
+
+def test_summer_max_runtime_switches_off():
+    d = L.decide(inputs(runtime_today=CFG.summer_max_runtime), CFG)
+    assert d.max_runtime_reached
+    assert d.status == L.STATUS_SUMMER_IDLE
+    assert d.mode == "manual" and d.switch is False
+    assert d.schedule is None
+
+
+def test_summer_idle_outside_intervals():
+    inp = inputs(now=datetime(2026, 7, 1, 23, 0))
+    assert L.decide(inp, CFG).status == L.STATUS_SUMMER_IDLE
+
+
+# --- heating ------------------------------------------------------------------
+def test_pv_heating_on_and_min_switch_time():
+    d = L.decide(inputs(pv_active=True), CFG)
+    assert d.mode == "heat" and d.heat_active and d.status == L.STATUS_SUMMER_HEATING
+    # PV goes off 5 min later: stays heating (min on time 15 min)
+    d2 = L.decide(inputs(pv_active=False, heat_active=True, heat_changed_at=NOON - timedelta(minutes=5)), CFG)
+    assert d2.heat_active and d2.mode == "heat"
+    # after 15 min: back to auto
+    d3 = L.decide(inputs(pv_active=False, heat_active=True, heat_changed_at=NOON - timedelta(minutes=15)), CFG)
+    assert not d3.heat_active and d3.mode == "auto"
+    assert d3.heat_changed_at == NOON
+
+
+def test_heating_disabled_or_max_runtime_blocks_heat():
+    assert L.decide(inputs(pv_active=True, heating_enabled=False), CFG).mode == "auto"
+    d = L.decide(inputs(pv_active=True, runtime_today=10_000), CFG)
+    assert d.mode == "manual" and not d.heat_active
+
+
+# --- winter -------------------------------------------------------------------
+def test_winter_schedule_night_block_plus_refill():
+    sched = L.build_winter_schedule(CFG)
+    assert (1320, 120) in sched  # 22:00–02:00 crosses midnight
+    assert (540, 570) in sched and (1080, 1110) in sched
+    assert L.validate_schedule(sched) == []
+
+
+def test_winter_normal_decision():
+    d = L.decide(inputs(season="winter", outdoor_temp=5.0), CFG)
+    assert d.status == L.STATUS_WINTER_NORMAL
+    assert d.mode == "auto" and d.schedule_speed == "slow"
+
+
+# --- frost --------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "temp,prev,expected",
+    [
+        (1.9, L.FROST_NONE, L.FROST),
+        (2.0, L.FROST_NONE, L.FROST_NONE),
+        (2.5, L.FROST, L.FROST),  # hysteresis: needs >= 3.0 to leave
+        (3.0, L.FROST, L.FROST_NONE),
+        (-10.0, L.FROST, L.FROST_EXTREME),
+        (-9.5, L.FROST_EXTREME, L.FROST_EXTREME),
+        (-9.0, L.FROST_EXTREME, L.FROST),
+        (None, L.FROST_NONE, L.FROST),
+    ],
+)
+def test_frost_thresholds_and_hysteresis(temp, prev, expected):
+    assert L.frost_level(temp, prev, CFG) == expected
+
+
+@pytest.mark.parametrize("season", ["winter", "summer"])
+def test_frost_runs_pump_manual_in_both_seasons(season):
+    d = L.decide(inputs(season=season, outdoor_temp=0.0), CFG)
+    assert d.status == L.STATUS_FROST
+    assert (d.mode, d.speed, d.switch) == ("manual", "slow", True)
+    d = L.decide(inputs(season=season, outdoor_temp=-12.0), CFG)
+    assert d.status == L.STATUS_FROST_EXTREME
+    assert (d.mode, d.speed, d.switch) == ("manual", "medium", True)
+
+
+def test_no_outdoor_source_is_frost():
+    d = L.decide(inputs(season="winter", outdoor_temp=None), CFG)
+    assert d.status == L.STATUS_FROST and d.switch is True
+    assert "no valid outdoor" in d.reason
+
+
+def test_frost_beats_max_runtime():
+    d = L.decide(inputs(outdoor_temp=0.0, runtime_today=10_000), CFG)
+    assert d.status == L.STATUS_FROST and d.switch is True
+
+
+# --- outdoor source chain -----------------------------------------------------
+def test_source_fallback_chain():
+    now = NOON
+    fresh, old = now - timedelta(minutes=5), now - timedelta(minutes=180)
+    chain = [("sensor.netatmo", None, None), ("weather.home", 4.4, fresh), ("sensor.garage", 1.0, fresh)]
+    value, src, skipped = L.pick_outdoor_source(chain, now, 120)
+    assert (value, src) == (4.4, "weather.home") and "unavailable" in skipped[0]
+    chain = [("sensor.netatmo", 2.0, old), ("weather.home", None, None), ("sensor.garage", 1.0, fresh)]
+    assert L.pick_outdoor_source(chain, now, 120)[:2] == (1.0, "sensor.garage")
+    chain = [("sensor.netatmo", 2.0, old), ("weather.home", None, None), ("sensor.garage", None, None)]
+    assert L.pick_outdoor_source(chain, now, 120)[:2] == (None, None)
+
+
+# --- manual hold --------------------------------------------------------------
+def test_manual_hold_no_writes():
+    d = L.decide(inputs(hold_active=True), CFG)
+    assert d.status == L.STATUS_MANUAL_HOLD
+    assert d.mode is d.switch is d.speed is d.schedule is None
+
+
+def test_manual_hold_respected_in_frost_while_pump_runs():
+    d = L.decide(inputs(season="winter", outdoor_temp=0.0, hold_active=True,
+                        current_mode="manual", current_switch=True), CFG)
+    assert d.status == L.STATUS_FROST and d.mode is None and d.switch is None
+    assert not d.frost_overrides_hold
+
+
+def test_frost_overrides_hold_when_manual_change_stops_pump():
+    d = L.decide(inputs(season="winter", outdoor_temp=0.0, hold_active=True,
+                        current_mode="manual", current_switch=False), CFG)
+    assert d.frost_overrides_hold
+    assert d.mode == "manual" and d.switch is True and d.speed is None  # user's speed kept
+    d = L.decide(inputs(season="winter", outdoor_temp=0.0, hold_active=True,
+                        current_mode="auto", pump_running=False), CFG)
+    assert d.frost_overrides_hold and d.switch is True
+
+
+# --- schedule change threshold ------------------------------------------------
+def test_schedule_kept_within_threshold():
+    planned = L.build_summer_schedule(CFG, 450)
+    # active schedule 30 min shorter -> within 60 min threshold -> no rewrite
+    active = [(540, 930), (1080, 1110), (0, 0)]
+    assert L.total_minutes(planned) - L.total_minutes(active) == 30
+    d = L.decide(with_active(inputs(), active, "medium"), CFG)
+    assert d.schedule is None
+
+
+def test_schedule_rewritten_beyond_threshold_once_per_day():
+    active = [(540, 570), (1080, 1110), (0, 0)]  # 60 min vs 450 planned
+    d = L.decide(with_active(inputs(), active, "medium"), CFG)
+    assert d.schedule is not None and d.schedule_by_threshold
+    inp = with_active(inputs(last_threshold_rewrite_day=NOON.date().isoformat()), active, "medium")
+    assert L.decide(inp, CFG).schedule is None
+
+
+def test_schedule_rewritten_on_state_change_and_wrong_speed():
+    planned = L.build_summer_schedule(CFG, 450)
+    # winter schedule (slow) still active after season change -> rewrite
+    d = L.decide(with_active(inputs(), planned, "slow"), CFG)
+    assert d.schedule is not None and "speed" in d.schedule_reason
+    inp = with_active(inputs(force_schedule=True,
+                             last_threshold_rewrite_day=NOON.date().isoformat()), planned, "medium")
+    assert L.decide(inp, CFG).schedule is not None
+
+
+def test_invalid_schedule_on_pool_is_rewritten():
+    active = [(540, 1000), (900, 1110), (0, 0)]
+    d = L.decide(with_active(inputs(), active, "medium"), CFG)
+    assert d.schedule is not None and "overlap" in d.schedule_reason
+    assert d.schedule_problems
+
+
+def test_missing_refill_window_triggers_rewrite():
+    active = [(600, 1050), (0, 0), (0, 0)]
+    d = L.decide(with_active(inputs(), active, "medium"), CFG)
+    assert d.schedule is not None and "refill" in d.schedule_reason
+
+
+# --- unavailable ----------------------------------------------------------------
+def test_waiting_unavailable_status_but_frost_wins():
+    d = L.decide(inputs(pool_available=False), CFG)
+    assert d.status == L.STATUS_WAITING_UNAVAILABLE
+    d = L.decide(inputs(pool_available=False, outdoor_temp=0.0), CFG)
+    assert d.status == L.STATUS_FROST

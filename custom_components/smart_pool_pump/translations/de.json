@@ -1,0 +1,226 @@
+{
+  "title": "Smart Pool",
+  "config": {
+    "step": {
+      "hardware": {
+        "title": "Vistapool-Entitäten",
+        "description": "Entitäten der Poolsteuerung auswählen.",
+        "data": {
+          "pump_mode_select_entity": "Pumpenmodus",
+          "pump_switch_entity": "Pumpe ein/aus",
+          "pump_speed_select_entity": "Manuelle Pumpendrehzahl",
+          "interval1_start_entity": "Intervall 1 Start",
+          "interval1_end_entity": "Intervall 1 Ende",
+          "interval1_speed_entity": "Intervall 1 Drehzahl",
+          "interval2_start_entity": "Intervall 2 Start",
+          "interval2_end_entity": "Intervall 2 Ende",
+          "interval2_speed_entity": "Intervall 2 Drehzahl",
+          "interval3_start_entity": "Intervall 3 Start",
+          "interval3_end_entity": "Intervall 3 Ende",
+          "interval3_speed_entity": "Intervall 3 Drehzahl",
+          "heat_target_number_entity": "Heizung-Mindesttemperatur",
+          "pump_running_sensor_entity": "Filtration läuft",
+          "pool_temp_sensor_entity": "Wassertemperatur",
+          "pump_power_sensor_entity": "Pumpenleistung (W)"
+        },
+        "data_description": {
+          "pump_mode_select_entity": "Vistapool-Pumpenmodus (manual/auto/heat/smart/intel).",
+          "pump_switch_entity": "Filtrationsschalter; wirkt nur im Modus manual.",
+          "pump_speed_select_entity": "Drehzahl im Modus manual (slow/medium/high).",
+          "heat_target_number_entity": "Zahl am Pool, in die die Heiz-Solltemperatur geschrieben wird.",
+          "pump_running_sensor_entity": "Laufzustand, aus dem die Laufzeit gezählt wird.",
+          "pool_temp_sensor_entity": "Gilt erst, wenn die Pumpe einige Minuten läuft.",
+          "pump_power_sensor_entity": "Prüft, ob die Pumpe wirklich läuft."
+        }
+      },
+      "sources": {
+        "title": "Quellen und Benachrichtigungen",
+        "data": {
+          "outdoor_temp_sensor_entity": "Außentemperatur",
+          "outdoor_weather_entity": "Ersatz 1: Wetter-Entität",
+          "outdoor_temp_fallback_sensor_entity": "Ersatz 2: Temperatursensor",
+          "outdoor_max_age_minutes": "Max. Alter einer Quelle",
+          "solar_excess_sensor_entity": "PV-Überschuss (Heizen erlaubt)",
+          "notify_service": "Benachrichtigungsdienst (optional)"
+        },
+        "data_description": {
+          "outdoor_temp_sensor_entity": "Erste Quelle der Außentemperatur.",
+          "outdoor_weather_entity": "Verwendet das Attribut 'temperature'.",
+          "outdoor_max_age_minutes": "Ältere Quellen gelten als ungültig. Keine gültige Quelle = Frostschutz.",
+          "solar_excess_sensor_entity": "Wenn an (Sommer), wird der Pumpenmodus heat gesetzt.",
+          "notify_service": "Z. B. notify.mobile_app_phone. Persistente Benachrichtigungen werden immer erstellt."
+        }
+      },
+      "summer": {
+        "title": "Sommer",
+        "description": "Filtration über den Pool-Zeitplan (auto, medium), PV-Heizen.",
+        "data": {
+          "pool_volume_m3": "Poolvolumen",
+          "flow_medium_m3h": "Durchfluss bei medium",
+          "summer_min_runtime_minutes": "Sommer: min. Laufzeit pro Tag",
+          "summer_max_runtime_minutes": "Sommer: max. Laufzeit pro Tag",
+          "refill_1_start": "Nachfüllfenster 1 Start",
+          "refill_1_end": "Nachfüllfenster 1 Ende",
+          "refill_2_start": "Nachfüllfenster 2 Start",
+          "refill_2_end": "Nachfüllfenster 2 Ende",
+          "schedule_change_threshold_minutes": "Schwelle für neuen Zeitplan",
+          "heat_target_temp_c": "Heiz-Solltemperatur",
+          "heat_min_switch_minutes": "Heizen: min. Ein-/Auszeit",
+          "pool_temp_settle_minutes": "Pumpenlauf, bevor die Wassertemperatur gilt"
+        },
+        "data_description": {
+          "flow_medium_m3h": "Laufzeit = Volumen / Durchfluss × (1 + 0,1 × (Wasser − 20 °C)).",
+          "summer_max_runtime_minutes": "Erreicht: manual + aus bis Mitternacht (außer Frostschutz).",
+          "schedule_change_threshold_minutes": "Zeitplan nur neu schreiben, wenn die Laufzeit um mehr abweicht (max. einmal pro Tag)."
+        }
+      },
+      "winter": {
+        "title": "Winter und Frostschutz",
+        "description": "Frostschutz ist in beiden Jahreszeiten aktiv.",
+        "data": {
+          "winter_runtime_minutes": "Winter: Laufzeit pro Tag",
+          "winter_night_start": "Winter: Start Nachtlauf",
+          "frost_temp_c": "Frost unter",
+          "extreme_frost_temp_c": "Starker Frost ab",
+          "frost_hysteresis_c": "Frost-Hysterese",
+          "pump_min_power_w": "Min. Leistung bei Lauf",
+          "pump_verify_seconds": "Zeit bis zur min. Leistung"
+        },
+        "data_description": {
+          "winter_runtime_minutes": "Nachts, plus Nachfüllfenster.",
+          "frost_temp_c": "manual + slow + an, dauerhaft.",
+          "extreme_frost_temp_c": "manual + medium + an."
+        }
+      },
+      "timing": {
+        "title": "Zeiten",
+        "data": {
+          "manual_hold_minutes": "Dauer manueller Halt",
+          "verify_timeout_minutes": "Karenz Nichtverfügbarkeit / Prüfzeit",
+          "reapply_after_seconds": "Erneut schreiben nach",
+          "update_interval_minutes": "Auswerteintervall",
+          "backwash_interval_summer_days": "Rückspülintervall Sommer",
+          "backwash_interval_winter_days": "Rückspülintervall Winter"
+        },
+        "data_description": {
+          "manual_hold_minutes": "Eine Änderung am Pool oder in der Vistapool-App pausiert die Automatik so lange.",
+          "verify_timeout_minutes": "Benachrichtigen erst, wenn Werte danach noch falsch sind (oder der Pool bei Frost offline ist).",
+          "reapply_after_seconds": "Rückgelesener Wert so lange falsch → einmal erneut schreiben."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Nur ein Smart-Pool-Eintrag ist erlaubt."
+    }
+  },
+  "options": {
+    "step": {
+      "hardware": {
+        "title": "Vistapool-Entitäten",
+        "description": "Entitäten der Poolsteuerung auswählen.",
+        "data": {
+          "pump_mode_select_entity": "Pumpenmodus",
+          "pump_switch_entity": "Pumpe ein/aus",
+          "pump_speed_select_entity": "Manuelle Pumpendrehzahl",
+          "interval1_start_entity": "Intervall 1 Start",
+          "interval1_end_entity": "Intervall 1 Ende",
+          "interval1_speed_entity": "Intervall 1 Drehzahl",
+          "interval2_start_entity": "Intervall 2 Start",
+          "interval2_end_entity": "Intervall 2 Ende",
+          "interval2_speed_entity": "Intervall 2 Drehzahl",
+          "interval3_start_entity": "Intervall 3 Start",
+          "interval3_end_entity": "Intervall 3 Ende",
+          "interval3_speed_entity": "Intervall 3 Drehzahl",
+          "heat_target_number_entity": "Heizung-Mindesttemperatur",
+          "pump_running_sensor_entity": "Filtration läuft",
+          "pool_temp_sensor_entity": "Wassertemperatur",
+          "pump_power_sensor_entity": "Pumpenleistung (W)"
+        },
+        "data_description": {
+          "pump_mode_select_entity": "Vistapool-Pumpenmodus (manual/auto/heat/smart/intel).",
+          "pump_switch_entity": "Filtrationsschalter; wirkt nur im Modus manual.",
+          "pump_speed_select_entity": "Drehzahl im Modus manual (slow/medium/high).",
+          "heat_target_number_entity": "Zahl am Pool, in die die Heiz-Solltemperatur geschrieben wird.",
+          "pump_running_sensor_entity": "Laufzustand, aus dem die Laufzeit gezählt wird.",
+          "pool_temp_sensor_entity": "Gilt erst, wenn die Pumpe einige Minuten läuft.",
+          "pump_power_sensor_entity": "Prüft, ob die Pumpe wirklich läuft."
+        }
+      },
+      "sources": {
+        "title": "Quellen und Benachrichtigungen",
+        "data": {
+          "outdoor_temp_sensor_entity": "Außentemperatur",
+          "outdoor_weather_entity": "Ersatz 1: Wetter-Entität",
+          "outdoor_temp_fallback_sensor_entity": "Ersatz 2: Temperatursensor",
+          "outdoor_max_age_minutes": "Max. Alter einer Quelle",
+          "solar_excess_sensor_entity": "PV-Überschuss (Heizen erlaubt)",
+          "notify_service": "Benachrichtigungsdienst (optional)"
+        },
+        "data_description": {
+          "outdoor_temp_sensor_entity": "Erste Quelle der Außentemperatur.",
+          "outdoor_weather_entity": "Verwendet das Attribut 'temperature'.",
+          "outdoor_max_age_minutes": "Ältere Quellen gelten als ungültig. Keine gültige Quelle = Frostschutz.",
+          "solar_excess_sensor_entity": "Wenn an (Sommer), wird der Pumpenmodus heat gesetzt.",
+          "notify_service": "Z. B. notify.mobile_app_phone. Persistente Benachrichtigungen werden immer erstellt."
+        }
+      },
+      "summer": {
+        "title": "Sommer",
+        "description": "Filtration über den Pool-Zeitplan (auto, medium), PV-Heizen.",
+        "data": {
+          "pool_volume_m3": "Poolvolumen",
+          "flow_medium_m3h": "Durchfluss bei medium",
+          "summer_min_runtime_minutes": "Sommer: min. Laufzeit pro Tag",
+          "summer_max_runtime_minutes": "Sommer: max. Laufzeit pro Tag",
+          "refill_1_start": "Nachfüllfenster 1 Start",
+          "refill_1_end": "Nachfüllfenster 1 Ende",
+          "refill_2_start": "Nachfüllfenster 2 Start",
+          "refill_2_end": "Nachfüllfenster 2 Ende",
+          "schedule_change_threshold_minutes": "Schwelle für neuen Zeitplan",
+          "heat_target_temp_c": "Heiz-Solltemperatur",
+          "heat_min_switch_minutes": "Heizen: min. Ein-/Auszeit",
+          "pool_temp_settle_minutes": "Pumpenlauf, bevor die Wassertemperatur gilt"
+        },
+        "data_description": {
+          "flow_medium_m3h": "Laufzeit = Volumen / Durchfluss × (1 + 0,1 × (Wasser − 20 °C)).",
+          "summer_max_runtime_minutes": "Erreicht: manual + aus bis Mitternacht (außer Frostschutz).",
+          "schedule_change_threshold_minutes": "Zeitplan nur neu schreiben, wenn die Laufzeit um mehr abweicht (max. einmal pro Tag)."
+        }
+      },
+      "winter": {
+        "title": "Winter und Frostschutz",
+        "description": "Frostschutz ist in beiden Jahreszeiten aktiv.",
+        "data": {
+          "winter_runtime_minutes": "Winter: Laufzeit pro Tag",
+          "winter_night_start": "Winter: Start Nachtlauf",
+          "frost_temp_c": "Frost unter",
+          "extreme_frost_temp_c": "Starker Frost ab",
+          "frost_hysteresis_c": "Frost-Hysterese",
+          "pump_min_power_w": "Min. Leistung bei Lauf",
+          "pump_verify_seconds": "Zeit bis zur min. Leistung"
+        },
+        "data_description": {
+          "winter_runtime_minutes": "Nachts, plus Nachfüllfenster.",
+          "frost_temp_c": "manual + slow + an, dauerhaft.",
+          "extreme_frost_temp_c": "manual + medium + an."
+        }
+      },
+      "timing": {
+        "title": "Zeiten",
+        "data": {
+          "manual_hold_minutes": "Dauer manueller Halt",
+          "verify_timeout_minutes": "Karenz Nichtverfügbarkeit / Prüfzeit",
+          "reapply_after_seconds": "Erneut schreiben nach",
+          "update_interval_minutes": "Auswerteintervall",
+          "backwash_interval_summer_days": "Rückspülintervall Sommer",
+          "backwash_interval_winter_days": "Rückspülintervall Winter"
+        },
+        "data_description": {
+          "manual_hold_minutes": "Eine Änderung am Pool oder in der Vistapool-App pausiert die Automatik so lange.",
+          "verify_timeout_minutes": "Benachrichtigen erst, wenn Werte danach noch falsch sind (oder der Pool bei Frost offline ist).",
+          "reapply_after_seconds": "Rückgelesener Wert so lange falsch → einmal erneut schreiben."
+        }
+      }
+    }
+  }
+}

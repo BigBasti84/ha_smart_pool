@@ -130,3 +130,48 @@ Should a season switch reset the pump to a defined state?
 **D11 – Winter slot plan edge cases.** `_build_three_slots` starts at 22:00, 02:00 and 05:00 with `total//3` minutes each. With `winter_min_runtime > 360` the 22:00 slot is cut at 23:59, and slots 2 and 3 overlap when each slot is longer than 180 minutes. The real runtime is then shorter than the target, without a warning.
 
 **D12 – Backwash reminder.** If no backwash date has ever been recorded, today is silently stored as the "last backwash". The interval switches between summer (10 d) and winter (21 d) with the season, so switching season can turn "due" into "ok" and back. Intended?
+
+## (e) Status after the Vistapool rewrite (HANDOFF request 6, 2026-12-09, on `main`, not released)
+
+P numbers are Claude chat's numbering from the answers in HANDOFF request 6. "Superseded" means the old code is gone and the spec defines the new behaviour; where the spec differs from a REVIEW recommendation, the spec wins.
+
+| Item | P | Status | Where / how |
+|---|---|---|---|
+| A1 winter slot NameError | – | superseded | `scheduler.py` removed; winter schedule = `logic.build_winter_schedule` |
+| A2 dead scheduler code | – | superseded | `scheduler.py` removed |
+| A3 `_set_switch` error handling | – | covered | `controller._write` catches every service error, logs `write_failed` |
+| A4 action log unrecorded | – | covered | `sensor.smart_pool_decision_log` `entries` is unrecorded |
+| B1 `outdoor_temp_available` missing (winter never ran) | P1–P3 | covered | new frost/winter logic; frost also without a valid source |
+| B2 one notify per tick | P5 | covered | one dispatcher signal per run (`controller._publish`) |
+| B3 fresh data for decisions | P6 | covered | inputs are read from `hass.states` at the start of every run (no coordinator cache) |
+| B4 queue a re-run instead of dropping it | P7 | covered | `controller.request_run` sets a re-run flag while a run is active |
+| B5 °C unit / device classes | P8 | superseded | the temperature mirror sensors are removed; temperatures are status attributes |
+| B6 `dt_util.now()` everywhere | P9 | covered | only `dt_util.now()`; midnight reset by local date |
+| B7 unreachable summer slot code | P10 | superseded | removed; summer uses `build_summer_schedule` |
+| B8 configurable connectivity entity | P11 | not applicable | decided "no"; availability = the Vistapool control entities themselves |
+| B9 unused options | P12 | covered | backwash sensor and day start/end hour removed; every option is used |
+| B10 global unique_ids | – | not applicable | kept for the dashboard entities; single instance enforced in the config flow |
+| B11 no writes before HA started | P13 | covered | writes only after `EVENT_HOMEASSISTANT_STARTED`; entities never start runs that write |
+| (c)1 remove display-only sensors | P14 | covered | daily_summary, outdoor/pool temperature, planned_slots, controller_update removed |
+| (c)2 volume sensors | P15 | covered | both removed |
+| (c)3 dead dashboard reads | P16 | covered (integration side) | winter_state, summer_pump_state, target_runtime removed → `sensor.smart_pool_status`; dashboard JS must drop its reads (CHANGELOG Dashboard notes) |
+| (c)4 backwash reminder | P17 | covered | `days_since_backwash` removed; the other attributes are unchanged |
+| (c)5 control/diagnostic entities | P18 | covered | test mode → config switch, decision log kept, summer heating → config select, force check removed |
+| (c)6 season select vs. `input_boolean.wintermodus` | P19 | covered | the select is the single source of truth (dashboard change pending, see the Dashboard notes) |
+| (c)7 services | P20 | covered | all 3 services removed |
+| (c)8 bundled dashboard | P21 | covered | removed |
+| (c)9 logic simplifications / parse config once | P22 | covered | pure `logic.py`; `LogicConfig` parsed once at setup |
+| D1 winter logic never runs | P1–P3 | covered | frost/winter rewritten; test mode ON at first; speed slow (frost) / medium (extreme) |
+| D2 refill windows vs. max runtime | P23 | covered | max runtime wins (except frost) |
+| D3 summer in Auto | P24 | superseded by spec | summer runs through the pool's own schedule in `auto` (not Manual+on) |
+| D4 runtime from measured state | P25 | covered | counted from `binary_sensor.pool_filtration` |
+| D5 priming after restart | P26 | superseded by spec | trusted water temperature is persisted, no priming run |
+| D6 season switch side effects | P27 | covered | a season change forces the new season's state and schedule; heating is reset |
+| D7 midnight reset | P28 | covered | reset at local midnight; minutes after 00:00 count for the new day; max-runtime off ends at midnight |
+| D8 restart mid-run | P29 | covered | runtime, heating state + time, frost level, hold and trusted temperature are persisted |
+| D9 unavailable sensors | P30 | covered | source chain with max age; no valid source = frost + notification; pool offline in frost → notification after the grace time |
+| D10 water temperature in frost | P31 | covered | frost decisions use the outdoor temperature only (as specified) |
+| D11 winter slot edge cases | P32 | covered | `merge_blocks` never loses runtime; intervals may cross midnight; overlaps are impossible and detected on the pool |
+| D12 backwash default date / season interval | P33 | covered | no silent date (`unknown`); the interval follows the season (kept) |
+
+Not verified on the real hardware yet: own-write detection with the cloud-polled Vistapool entities, the behaviour of 0-minute intervals (00:00–00:00), and how long the pool is unavailable after writes. The decision log and `sensor.smart_pool_unavailability` record these after the install (test mode first).

@@ -1,79 +1,57 @@
-"""Smart Pool integration setup."""
+"""Smart Pool Pump – Vistapool pump control (summer filtration, PV heating, winter, frost)."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
-from .const import DATA_COORDINATOR, DATA_SCHEDULER, DOMAIN, PLATFORMS
-from .coordinator import SmartPoolCoordinator
-from .scheduler import SmartPoolScheduler
-from .services import async_register_services, async_unregister_services
+from .const import CONFIG_VERSION, CURRENT_ENTITIES, DOMAIN, PLATFORMS
+from .controller import SmartPoolController
+from .migration import migrate_v1_data
+
+_LOGGER = logging.getLogger(__name__)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.version > CONFIG_VERSION:
+        return False
+    if entry.version == 1:
+        data = migrate_v1_data({**entry.data, **entry.options})
+        hass.config_entries.async_update_entry(entry, data=data, options={}, version=CONFIG_VERSION)
+        _LOGGER.info("Smart Pool: migrated config entry to version %s (Vistapool rewrite)", CONFIG_VERSION)
+    return True
+
+
+def _remove_old_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    registry = er.async_get(hass)
+    for ent in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if (ent.domain, ent.unique_id) not in CURRENT_ENTITIES:
+            _LOGGER.info("Smart Pool: removing old entity %s", ent.entity_id)
+            registry.async_remove(ent.entity_id)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up Smart Pool from config entry."""
-    hass.data.setdefault(DOMAIN, {})
-
-    # Coordinator polls sensor states every minute for fresh display values.
-    # The scheduler evaluation tick uses CONF_UPDATE_INTERVAL_MIN (default 5 min) separately.
-    coordinator = SmartPoolCoordinator(hass, entry, timedelta(minutes=1))
-    await coordinator.async_initialize()
-    await coordinator.async_config_entry_first_refresh()
-
-    scheduler = SmartPoolScheduler(hass, entry, coordinator)
-
-    hass.data[DOMAIN][DATA_COORDINATOR] = coordinator
-    hass.data[DOMAIN][DATA_SCHEDULER] = scheduler
-
-    # Startup pass: populate schedule/state quickly without hardware writes.
-    await scheduler.async_run_now(force_schedule=True, startup=True, allow_writes=False)
-
+    _remove_old_entities(hass, entry)
+    controller = SmartPoolController(hass, entry)
+    await controller.async_setup()
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = controller
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    await async_register_services(hass)
-
-    # Post-startup pass: apply hardware changes once all integrations are ready.
-    # Waiting for EVENT_HOMEASSISTANT_STARTED ensures the pool controller entities
-    # (select.pool_pump_mode, etc.) are in HA's state machine before we write to them.
-    # If HA is already running (integration reloaded after startup), run immediately.
-    async def _async_post_startup_pass(*_: object) -> None:
-        await scheduler.async_run_now(force_schedule=True, fail_fast_on_no_connectivity=True)
-
-    if hass.is_running:
-        hass.async_create_task(_async_post_startup_pass())
-    else:
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _async_post_startup_pass)
-
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-
+    controller.request_run()
     return True
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload the entry when options (reconfigure) are saved."""
     await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload Smart Pool config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if not unload_ok:
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-
-    payload = hass.data.get(DOMAIN, {})
-    scheduler = payload.get(DATA_SCHEDULER)
-    if scheduler:
-        await scheduler.async_shutdown()
-
-    coordinator = payload.get(DATA_COORDINATOR)
-    if coordinator:
-        await coordinator.async_shutdown()
-
-    payload.pop(DATA_COORDINATOR, None)
-    payload.pop(DATA_SCHEDULER, None)
-
-    await async_unregister_services(hass)
+    controller: SmartPoolController | None = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    if controller:
+        await controller.async_unload()
     return True

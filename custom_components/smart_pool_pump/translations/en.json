@@ -2,134 +2,225 @@
   "title": "Smart Pool",
   "config": {
     "step": {
-      "entities": {
-        "title": "Hardware Entities & General",
-        "description": "Select pool hardware entities and configure general settings.",
+      "hardware": {
+        "title": "Vistapool entities",
+        "description": "Select the pool controller entities.",
         "data": {
-          "pump_switch_entity": "Pump switch",
-          "pump_mode_select_entity": "Pump mode select",
-          "pump_speed_select_entity": "Pump speed select",
-          "pump_running_sensor_entity": "Pump running status (optional)",
-          "outdoor_temp_sensor_entity": "Outdoor temperature sensor",
-          "outdoor_temp_fallback_sensor_entity": "Outdoor temperature fallback sensor (optional)",
-          "pool_temp_sensor_entity": "Pool temperature sensor",
-          "solar_excess_sensor_entity": "Solar excess sensor (optional)",
-          "backwash_sensor_entity": "Backwash sensor (optional)",
-          "update_interval_minutes": "Update interval (minutes)",
-          "test_mode": "Test mode (dry-run, do not write hardware)",
+          "pump_mode_select_entity": "Pump mode",
+          "pump_switch_entity": "Pump on/off",
+          "pump_speed_select_entity": "Manual pump speed",
+          "interval1_start_entity": "Interval 1 start",
+          "interval1_end_entity": "Interval 1 end",
+          "interval1_speed_entity": "Interval 1 speed",
+          "interval2_start_entity": "Interval 2 start",
+          "interval2_end_entity": "Interval 2 end",
+          "interval2_speed_entity": "Interval 2 speed",
+          "interval3_start_entity": "Interval 3 start",
+          "interval3_end_entity": "Interval 3 end",
+          "interval3_speed_entity": "Interval 3 speed",
+          "heat_target_number_entity": "Heating minimum temperature",
+          "pump_running_sensor_entity": "Filtration running",
+          "pool_temp_sensor_entity": "Water temperature",
+          "pump_power_sensor_entity": "Pump power (W)"
+        },
+        "data_description": {
+          "pump_mode_select_entity": "Vistapool pump mode select (manual/auto/heat/smart/intel).",
+          "pump_switch_entity": "Filtration switch; only works in manual mode.",
+          "pump_speed_select_entity": "Speed used in manual mode (slow/medium/high).",
+          "heat_target_number_entity": "Pool number the heating target is written to.",
+          "pump_running_sensor_entity": "Running state used to count the runtime.",
+          "pool_temp_sensor_entity": "Trusted only after the pump has run a few minutes.",
+          "pump_power_sensor_entity": "Used to verify that the pump really runs."
+        }
+      },
+      "sources": {
+        "title": "Sources and notifications",
+        "data": {
+          "outdoor_temp_sensor_entity": "Outdoor temperature",
+          "outdoor_weather_entity": "Fallback 1: weather entity",
+          "outdoor_temp_fallback_sensor_entity": "Fallback 2: temperature sensor",
+          "outdoor_max_age_minutes": "Max. age of a source",
+          "solar_excess_sensor_entity": "PV excess (heating allowed)",
           "notify_service": "Notify service (optional)"
         },
         "data_description": {
-          "pump_switch_entity": "Main ON/OFF control for the pool circulation pump.",
-          "pump_mode_select_entity": "Mode selector on your pool controller (Manual / Auto / Heat).",
-          "pump_speed_select_entity": "Speed selector used to set Slow / Medium / High pump speed.",
-          "pump_running_sensor_entity": "Use this if your hardware exposes an actual running status. Improves runtime tracking accuracy.",
-          "outdoor_temp_sensor_entity": "Outside temperature used for freeze and winter protection decisions.",
-          "outdoor_temp_fallback_sensor_entity": "Used if the primary outdoor sensor becomes unavailable.",
-          "pool_temp_sensor_entity": "Pool water temperature sensor used for logic and visibility.",
-          "solar_excess_sensor_entity": "Binary or numeric sensor indicating solar excess power. When active in summer, the pump switches to heat mode.",
-          "backwash_sensor_entity": "Binary sensor that suspends all pump control during backwash.",
-          "update_interval_minutes": "How often the integration evaluates logic and applies changes.",
-          "test_mode": "When enabled, changes are only logged and not written to pool hardware entities.",
-          "notify_service": "Optional HA notify service (for example notify.mobile_app_phone)."
-        }
-      },
-      "winter": {
-        "title": "Winter Mode",
-        "description": "Configure winter time slots, freeze protection and filtration speed.",
-        "data": {
-          "slot1_start_entity": "Slot 1 start time entity",
-          "slot1_end_entity": "Slot 1 end time entity",
-          "slot2_start_entity": "Slot 2 start time entity",
-          "slot2_end_entity": "Slot 2 end time entity",
-          "slot3_start_entity": "Slot 3 start time entity",
-          "slot3_end_entity": "Slot 3 end time entity",
-          "slot1_speed_select_entity": "Slot 1 speed select entity (optional)",
-          "slot2_speed_select_entity": "Slot 2 speed select entity (optional)",
-          "slot3_speed_select_entity": "Slot 3 speed select entity (optional)",
-          "winter_min_runtime_minutes": "Minimum runtime per day (minutes)",
-          "winter_filtration_speed_level": "Filtration speed",
-          "freeze_temp_c": "Freeze threshold (°C)",
-          "extreme_freeze_temp_c": "Extreme freeze threshold (°C)"
-        },
-        "data_description": {
-          "slot1_start_entity": "Entity that sets start time of filter slot 1.",
-          "slot1_end_entity": "Entity that sets end time of filter slot 1.",
-          "slot2_start_entity": "Entity that sets start time of filter slot 2.",
-          "slot2_end_entity": "Entity that sets end time of filter slot 2.",
-          "slot3_start_entity": "Entity that sets start time of filter slot 3.",
-          "slot3_end_entity": "Entity that sets end time of filter slot 3.",
-          "slot1_speed_select_entity": "Select entity controlling speed for slot 1.",
-          "slot2_speed_select_entity": "Select entity controlling speed for slot 2.",
-          "slot3_speed_select_entity": "Select entity controlling speed for slot 3.",
-          "winter_min_runtime_minutes": "Minimum total pump runtime to achieve each winter day.",
-          "winter_filtration_speed_level": "Pump speed used for all three winter filtration slots.",
-          "freeze_temp_c": "If outdoor temperature falls below this value, run pump continuously on Slow speed.",
-          "extreme_freeze_temp_c": "If outdoor temperature falls below this value, run pump continuously on Medium speed."
+          "outdoor_temp_sensor_entity": "First source of the outdoor temperature chain.",
+          "outdoor_weather_entity": "Uses its 'temperature' attribute.",
+          "outdoor_max_age_minutes": "A source older than this counts as invalid. No valid source = frost protection.",
+          "solar_excess_sensor_entity": "When on in summer, the pump mode is set to heat.",
+          "notify_service": "For example notify.mobile_app_phone. Persistent notifications are always created."
         }
       },
       "summer": {
-        "title": "Summer Mode",
-        "description": "Configure volume-based summer filtration and solar heat settings.",
+        "title": "Summer",
+        "description": "Filtration via the pool schedule (auto, medium), PV heating.",
         "data": {
-          "summer_pool_volume_m3": "Pool volume (m³)",
-          "summer_pump_flow_m3h": "Pump flow rate at High speed / max (m³/h)",
-          "pump_flow_factor_medium": "Medium speed factor (%)",
-          "pump_flow_factor_low": "Low / Heat speed factor (%)",
-          "summer_cover_reduction_pct": "Cover reduction (%)",
-          "summer_bather_load_factor": "Bather load factor",
-          "summer_min_runtime_minutes": "Minimum daily runtime (minutes)",
-          "summer_max_runtime_minutes": "Maximum daily runtime (minutes)",
-          "summer_heat_target_temp_c": "Heat target pool temperature (°C)",
-          "summer_heat_hysteresis_c": "Heat hysteresis (°C)",
-          "volume_hysteresis_m3": "Volume hysteresis (m³)",
-          "summer_mandatory_window_1_start": "Mandatory window 1 start (HH:MM)",
-          "summer_mandatory_window_1_end": "Mandatory window 1 end (HH:MM)",
-          "summer_mandatory_window_2_start": "Mandatory window 2 start (HH:MM)",
-          "summer_mandatory_window_2_end": "Mandatory window 2 end (HH:MM)",
-          "summer_day_start_hour": "Daytime window start (hour)",
-          "summer_day_end_hour": "Daytime window end (hour)"
+          "pool_volume_m3": "Pool volume",
+          "flow_medium_m3h": "Flow at medium speed",
+          "summer_min_runtime_minutes": "Summer min. runtime per day",
+          "summer_max_runtime_minutes": "Summer max. runtime per day",
+          "refill_1_start": "Refill window 1 start",
+          "refill_1_end": "Refill window 1 end",
+          "refill_2_start": "Refill window 2 start",
+          "refill_2_end": "Refill window 2 end",
+          "schedule_change_threshold_minutes": "Schedule rewrite threshold",
+          "heat_target_temp_c": "Heating target temperature",
+          "heat_min_switch_minutes": "Heating min. on/off time",
+          "pool_temp_settle_minutes": "Pump running before water temp is trusted"
         },
         "data_description": {
-          "summer_pool_volume_m3": "Total pool water volume. Used to calculate the daily filtration target.",
-          "summer_pump_flow_m3h": "Maximum pump flow rate at High speed. Medium and Low speeds are derived from this using the factors below.",
-          "pump_flow_factor_medium": "Flow rate at Medium speed as a percentage of the High-speed max. Default 50%.",
-          "pump_flow_factor_low": "Flow rate at Low / Heat speed as a percentage of the High-speed max. Default 25%.",
-          "summer_cover_reduction_pct": "Reduces the daily volume target when the pool cover is used.",
-          "summer_bather_load_factor": "Multiplier applied to the daily volume target based on bather activity.",
-          "summer_min_runtime_minutes": "The pump will always run at least this long per day, even if the volume target is met early.",
-          "summer_max_runtime_minutes": "Hard daily cap. Pump stops unconditionally when this is reached.",
-          "summer_heat_target_temp_c": "Pool water temperature above which solar heating stops.",
-          "summer_heat_hysteresis_c": "Temperature must drop this far below the target before heating restarts.",
-          "volume_hysteresis_m3": "Volume must rise this much above target before filtration pauses.",
-          "summer_mandatory_window_1_start": "Pump always runs during this window (up to max runtime). Leave blank to disable.",
-          "summer_mandatory_window_1_end": "End of mandatory window 1.",
-          "summer_mandatory_window_2_start": "Pump always runs during this window (up to max runtime). Leave blank to disable.",
-          "summer_mandatory_window_2_end": "End of mandatory window 2.",
-          "summer_day_start_hour": "Filtration will not pre-run before this hour. After this hour the pump runs freely for the rest of the day (and evening) until the volume target is met.",
-          "summer_day_end_hour": "Informational end of the preferred daytime window (not a hard stop). Pump continues past this hour if the volume target is not yet met."
+          "flow_medium_m3h": "Runtime = volume / flow, × (1 + 0.1 × (water − 20 °C)).",
+          "summer_max_runtime_minutes": "When reached: manual + off until midnight (frost protection excepted).",
+          "schedule_change_threshold_minutes": "Rewrite the pool schedule only if the runtime differs by more than this (max. once per day)."
+        }
+      },
+      "winter": {
+        "title": "Winter and frost protection",
+        "description": "Frost protection is active in both seasons.",
+        "data": {
+          "winter_runtime_minutes": "Winter runtime per day",
+          "winter_night_start": "Winter night run start",
+          "frost_temp_c": "Frost below",
+          "extreme_frost_temp_c": "Extreme frost at or below",
+          "frost_hysteresis_c": "Frost hysteresis",
+          "pump_min_power_w": "Min. power when running",
+          "pump_verify_seconds": "Time to reach the min. power"
+        },
+        "data_description": {
+          "winter_runtime_minutes": "At night, plus the refill windows.",
+          "frost_temp_c": "manual + slow + on, continuously.",
+          "extreme_frost_temp_c": "manual + medium + on."
+        }
+      },
+      "timing": {
+        "title": "Timing",
+        "data": {
+          "manual_hold_minutes": "Manual hold duration",
+          "verify_timeout_minutes": "Unavailability grace / verify time",
+          "reapply_after_seconds": "Re-apply after",
+          "update_interval_minutes": "Evaluation interval",
+          "backwash_interval_summer_days": "Backwash interval summer",
+          "backwash_interval_winter_days": "Backwash interval winter"
+        },
+        "data_description": {
+          "manual_hold_minutes": "A change at the pool or in the Vistapool app pauses automatic control for this long.",
+          "verify_timeout_minutes": "Notify only if values are still wrong (or the pool is offline in frost) after this time.",
+          "reapply_after_seconds": "Read-back still different this long after availability → write once more."
         }
       }
+    },
+    "abort": {
+      "single_instance_allowed": "Only one Smart Pool entry is allowed."
     }
   },
-  "services": {
-    "set_season_mode": {
-      "name": "Set season mode",
-      "description": "Set Smart Pool season mode.",
-      "fields": {
-        "season": {
-          "name": "Season",
-          "description": "winter or summer"
+  "options": {
+    "step": {
+      "hardware": {
+        "title": "Vistapool entities",
+        "description": "Select the pool controller entities.",
+        "data": {
+          "pump_mode_select_entity": "Pump mode",
+          "pump_switch_entity": "Pump on/off",
+          "pump_speed_select_entity": "Manual pump speed",
+          "interval1_start_entity": "Interval 1 start",
+          "interval1_end_entity": "Interval 1 end",
+          "interval1_speed_entity": "Interval 1 speed",
+          "interval2_start_entity": "Interval 2 start",
+          "interval2_end_entity": "Interval 2 end",
+          "interval2_speed_entity": "Interval 2 speed",
+          "interval3_start_entity": "Interval 3 start",
+          "interval3_end_entity": "Interval 3 end",
+          "interval3_speed_entity": "Interval 3 speed",
+          "heat_target_number_entity": "Heating minimum temperature",
+          "pump_running_sensor_entity": "Filtration running",
+          "pool_temp_sensor_entity": "Water temperature",
+          "pump_power_sensor_entity": "Pump power (W)"
+        },
+        "data_description": {
+          "pump_mode_select_entity": "Vistapool pump mode select (manual/auto/heat/smart/intel).",
+          "pump_switch_entity": "Filtration switch; only works in manual mode.",
+          "pump_speed_select_entity": "Speed used in manual mode (slow/medium/high).",
+          "heat_target_number_entity": "Pool number the heating target is written to.",
+          "pump_running_sensor_entity": "Running state used to count the runtime.",
+          "pool_temp_sensor_entity": "Trusted only after the pump has run a few minutes.",
+          "pump_power_sensor_entity": "Used to verify that the pump really runs."
+        }
+      },
+      "sources": {
+        "title": "Sources and notifications",
+        "data": {
+          "outdoor_temp_sensor_entity": "Outdoor temperature",
+          "outdoor_weather_entity": "Fallback 1: weather entity",
+          "outdoor_temp_fallback_sensor_entity": "Fallback 2: temperature sensor",
+          "outdoor_max_age_minutes": "Max. age of a source",
+          "solar_excess_sensor_entity": "PV excess (heating allowed)",
+          "notify_service": "Notify service (optional)"
+        },
+        "data_description": {
+          "outdoor_temp_sensor_entity": "First source of the outdoor temperature chain.",
+          "outdoor_weather_entity": "Uses its 'temperature' attribute.",
+          "outdoor_max_age_minutes": "A source older than this counts as invalid. No valid source = frost protection.",
+          "solar_excess_sensor_entity": "When on in summer, the pump mode is set to heat.",
+          "notify_service": "For example notify.mobile_app_phone. Persistent notifications are always created."
+        }
+      },
+      "summer": {
+        "title": "Summer",
+        "description": "Filtration via the pool schedule (auto, medium), PV heating.",
+        "data": {
+          "pool_volume_m3": "Pool volume",
+          "flow_medium_m3h": "Flow at medium speed",
+          "summer_min_runtime_minutes": "Summer min. runtime per day",
+          "summer_max_runtime_minutes": "Summer max. runtime per day",
+          "refill_1_start": "Refill window 1 start",
+          "refill_1_end": "Refill window 1 end",
+          "refill_2_start": "Refill window 2 start",
+          "refill_2_end": "Refill window 2 end",
+          "schedule_change_threshold_minutes": "Schedule rewrite threshold",
+          "heat_target_temp_c": "Heating target temperature",
+          "heat_min_switch_minutes": "Heating min. on/off time",
+          "pool_temp_settle_minutes": "Pump running before water temp is trusted"
+        },
+        "data_description": {
+          "flow_medium_m3h": "Runtime = volume / flow, × (1 + 0.1 × (water − 20 °C)).",
+          "summer_max_runtime_minutes": "When reached: manual + off until midnight (frost protection excepted).",
+          "schedule_change_threshold_minutes": "Rewrite the pool schedule only if the runtime differs by more than this (max. once per day)."
+        }
+      },
+      "winter": {
+        "title": "Winter and frost protection",
+        "description": "Frost protection is active in both seasons.",
+        "data": {
+          "winter_runtime_minutes": "Winter runtime per day",
+          "winter_night_start": "Winter night run start",
+          "frost_temp_c": "Frost below",
+          "extreme_frost_temp_c": "Extreme frost at or below",
+          "frost_hysteresis_c": "Frost hysteresis",
+          "pump_min_power_w": "Min. power when running",
+          "pump_verify_seconds": "Time to reach the min. power"
+        },
+        "data_description": {
+          "winter_runtime_minutes": "At night, plus the refill windows.",
+          "frost_temp_c": "manual + slow + on, continuously.",
+          "extreme_frost_temp_c": "manual + medium + on."
+        }
+      },
+      "timing": {
+        "title": "Timing",
+        "data": {
+          "manual_hold_minutes": "Manual hold duration",
+          "verify_timeout_minutes": "Unavailability grace / verify time",
+          "reapply_after_seconds": "Re-apply after",
+          "update_interval_minutes": "Evaluation interval",
+          "backwash_interval_summer_days": "Backwash interval summer",
+          "backwash_interval_winter_days": "Backwash interval winter"
+        },
+        "data_description": {
+          "manual_hold_minutes": "A change at the pool or in the Vistapool app pauses automatic control for this long.",
+          "verify_timeout_minutes": "Notify only if values are still wrong (or the pool is offline in frost) after this time.",
+          "reapply_after_seconds": "Read-back still different this long after availability → write once more."
         }
       }
-    },
-    "recalculate_now": {
-      "name": "Recalculate now",
-      "description": "Force next tick to rebuild slot schedule."
-    },
-    "run_now": {
-      "name": "Run check now",
-      "description": "Trigger an immediate pump schedule evaluation."
     }
   }
 }
