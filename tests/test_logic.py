@@ -149,11 +149,38 @@ def test_heating_disabled_or_max_runtime_blocks_heat():
 
 
 # --- winter -------------------------------------------------------------------
-def test_winter_schedule_night_block_plus_refill():
+def test_winter_schedule_night_block_only():
     sched = L.build_winter_schedule(CFG)
-    assert (1320, 120) in sched  # 22:00–02:00 crosses midnight
-    assert (540, 570) in sched and (1080, 1110) in sched
+    assert [iv for iv in sched if L.length(iv)] == [(1320, 120)]  # 22:00–02:00, no refill windows
     assert L.validate_schedule(sched) == []
+
+
+def test_winter_planned_schedule_has_no_refill_windows():
+    d = L.decide(inputs(season="winter", outdoor_temp=5.0), CFG)
+    assert [iv for iv in d.planned_schedule if L.length(iv)] == [(1320, 120)]
+    for win in CFG.refill_windows:
+        assert not any(L.covers(iv, win) for iv in d.planned_schedule)
+
+
+def test_winter_missing_refill_window_is_no_rewrite_reason():
+    planned = L.build_winter_schedule(CFG)
+    active = list(planned)
+    d = L.decide(with_active(inputs(season="winter", outdoor_temp=5.0), active, "slow"), CFG)
+    assert d.schedule is None
+
+
+def test_winter_old_schedule_with_refill_windows_rewritten_by_threshold():
+    active = [(540, 570), (1080, 1110), (1320, 120)]  # 300 min, old winter schedule
+    inp = with_active(inputs(season="winter", outdoor_temp=5.0, runtime_today=0.0), active, "slow")
+    cfg = L.LogicConfig(schedule_threshold=30)
+    d = L.decide(inp, cfg)
+    assert d.schedule == L.build_winter_schedule(cfg) and d.schedule_by_threshold
+
+
+def test_summer_schedule_unchanged_with_refill_windows():
+    sched = L.build_summer_schedule(CFG, 120)
+    for win in CFG.refill_windows:
+        assert any(L.covers(iv, win) for iv in sched)
 
 
 def test_winter_normal_decision():

@@ -392,17 +392,20 @@ def build_summer_schedule(cfg: LogicConfig, target: int) -> List[Interval]:
 
 
 def build_winter_schedule(cfg: LogicConfig) -> List[Interval]:
-    """Night block of the winter runtime + the refill windows."""
+    """Night block of the winter runtime only (refill windows are summer-only)."""
     night = max(0, min(DAY - 1, int(cfg.winter_runtime)))
     blocks = [(cfg.winter_night_start, (cfg.winter_night_start + night) % DAY)] if night else []
-    blocks += _refill_windows(cfg)
     return merge_blocks(blocks)
 
 
 def schedule_rewrite_reason(
     inputs: LogicInputs, cfg: LogicConfig, desired: List[Interval], speed: str
 ) -> Tuple[str, bool, List[str]]:
-    """Return (reason, by_threshold, problems). Empty reason = keep the active schedule."""
+    """Return (reason, by_threshold, problems). Empty reason = keep the active schedule.
+
+    The refill-window coverage check applies in summer only; in winter the
+    schedule is just the night block.
+    """
     active = list(inputs.active_schedule)
     problems = validate_schedule(active)
     if inputs.force_schedule:
@@ -412,7 +415,7 @@ def schedule_rewrite_reason(
     for idx, iv in enumerate(active):
         if iv is not None and length(iv) and inputs.active_speeds[idx] not in (None, speed):
             return f"interval {idx + 1} speed {inputs.active_speeds[idx]} ≠ {speed}", False, problems
-    for win in _refill_windows(cfg):
+    for win in (_refill_windows(cfg) if inputs.season == "summer" else []):
         if not any(iv is not None and covers(iv, win) for iv in active):
             return f"refill window {fmt_time(win[0])[:5]}–{fmt_time(win[1])[:5]} not in the schedule", False, problems
     diff = total_minutes(desired) - total_minutes(active)
@@ -533,7 +536,7 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
     reason, by_threshold, _ = schedule_rewrite_reason(inputs, cfg, planned, "slow")
     d = base(
         status=unavailable_status or STATUS_WINTER_NORMAL,
-        reason=f"winter: outdoor {temp_txt}, {target} min at night + refill windows",
+        reason=f"winter: outdoor {temp_txt}, {target} min at night (no refill windows in winter)",
         mode="auto",
     )
     if reason:

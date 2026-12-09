@@ -53,7 +53,9 @@ If no source is valid, the integration treats it as frost and sends a high-prior
 
 ## Winter
 
-- A night block of the winter runtime (240 min) starting at 22:00 (it may cross midnight), plus the refill windows. Mode `auto`, interval speeds `slow`.
+- Only a night block of the winter runtime (240 min) starting at 22:00 (it may cross midnight). Mode `auto`, interval speeds `slow`.
+- **No refill windows in winter** (since v1.0.4): the refill windows are only needed in summer. The unused intervals are 00:00–00:00, so up to two intervals stay free (for example to split the night block at midnight if the pool rejects a block that crosses midnight; not done automatically).
+- Frost protection is unchanged (see above).
 
 ## When the schedule is rewritten
 
@@ -63,7 +65,7 @@ Only when one of these is true (otherwise the pool schedule is left alone):
 2. The schedule on the pool is invalid: overlapping intervals or an unknown time. This also covers intervals set by hand.
    The problems are logged and shown as the status attribute `schedule_problems`. The schedule is rewritten only while the integration is in control, not during a manual hold.
 3. A used interval has the wrong speed for the season (for example the winter schedule is still active in summer).
-4. A refill window is not covered by the schedule (for example after the windows were changed in the options).
+4. Summer only: a refill window is not covered by the schedule (for example after the windows were changed in the options).
 5. The total runtime differs by more than the threshold (60 min). This rewrite happens at most once per day.
 
 A rewrite writes only the values that differ, as one batch, and then verifies it (see below).
@@ -149,7 +151,7 @@ The same entries go to the HA logbook on `sensor.smart_pool_status`.
 | `pool_volume_m3` | 45 | |
 | `flow_medium_m3h` | 6.0 | flow at speed medium |
 | `summer_min_runtime_minutes` / `summer_max_runtime_minutes` | 120 / 720 | |
-| `refill_1_start`–`refill_2_end` | 09:00–09:30, 18:00–18:30 | refill windows (both seasons) |
+| `refill_1_start`–`refill_2_end` | 09:00–09:30, 18:00–18:30 | refill windows (summer only since v1.0.4) |
 | `schedule_change_threshold_minutes` | 60 | |
 | `heat_target_temp_c` | 31 | written to the heating number (step 1 °C) |
 | `heat_min_switch_minutes` | 15 | |

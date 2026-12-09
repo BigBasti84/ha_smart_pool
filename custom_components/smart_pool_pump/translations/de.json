@@ -71,7 +71,9 @@
         "data_description": {
           "flow_medium_m3h": "Laufzeit = Volumen / Durchfluss × (1 + 0,1 × (Wasser − 20 °C)).",
           "summer_max_runtime_minutes": "Erreicht: manual + aus bis Mitternacht (außer Frostschutz).",
-          "schedule_change_threshold_minutes": "Zeitplan nur neu schreiben, wenn die Laufzeit um mehr abweicht (max. einmal pro Tag)."
+          "schedule_change_threshold_minutes": "Zeitplan nur neu schreiben, wenn die Laufzeit um mehr abweicht (max. einmal pro Tag).",
+          "refill_1_start": "Nur im Sommer. Wird in den Sommer-Zeitplan aufgenommen.",
+          "refill_2_start": "Nur im Sommer. Wird in den Sommer-Zeitplan aufgenommen."
         }
       },
       "winter": {
@@ -87,7 +89,7 @@
           "pump_verify_seconds": "Zeit bis zur min. Leistung"
         },
         "data_description": {
-          "winter_runtime_minutes": "Nachts, plus Nachfüllfenster.",
+          "winter_runtime_minutes": "Nur nachts. Die Nachfüllfenster gelten nur im Sommer.",
           "frost_temp_c": "manual + slow + an, dauerhaft.",
           "extreme_frost_temp_c": "manual + medium + an."
         }
@@ -186,7 +188,9 @@
         "data_description": {
           "flow_medium_m3h": "Laufzeit = Volumen / Durchfluss × (1 + 0,1 × (Wasser − 20 °C)).",
           "summer_max_runtime_minutes": "Erreicht: manual + aus bis Mitternacht (außer Frostschutz).",
-          "schedule_change_threshold_minutes": "Zeitplan nur neu schreiben, wenn die Laufzeit um mehr abweicht (max. einmal pro Tag)."
+          "schedule_change_threshold_minutes": "Zeitplan nur neu schreiben, wenn die Laufzeit um mehr abweicht (max. einmal pro Tag).",
+          "refill_1_start": "Nur im Sommer. Wird in den Sommer-Zeitplan aufgenommen.",
+          "refill_2_start": "Nur im Sommer. Wird in den Sommer-Zeitplan aufgenommen."
         }
       },
       "winter": {
@@ -202,7 +206,7 @@
           "pump_verify_seconds": "Zeit bis zur min. Leistung"
         },
         "data_description": {
-          "winter_runtime_minutes": "Nachts, plus Nachfüllfenster.",
+          "winter_runtime_minutes": "Nur nachts. Die Nachfüllfenster gelten nur im Sommer.",
           "frost_temp_c": "manual + slow + an, dauerhaft.",
           "extreme_frost_temp_c": "manual + medium + an."
         }

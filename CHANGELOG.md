@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.4] - 2026-12-09 – Refill windows only in summer
+
+### Changed
+- Winter schedule is only the night block (default 240 min from 22:00, speed `slow`). The refill windows (default 09:00–09:30 and 18:00–18:30) are now used in **summer only** (user correction 2026-12-09, replaces "both seasons" from 1.0.0). The unused intervals are 00:00–00:00.
+- The "refill window not in the schedule" rewrite reason applies in summer only. A pool still holding the old winter schedule (night block + refill windows) is rewritten through the runtime threshold (max. once per day) or a season change.
+- Frost protection and the summer schedule are unchanged. The night block is still written as one interval that may cross midnight (no automatic split).
+- Options help text (en + de): winter runtime "at night only", refill windows "summer only". `docs/LOGIC.md` updated.
+
+### Added
+- Unit tests: winter schedule/planned schedule without refill windows, no refill rewrite reason in winter, old winter schedule replaced by threshold, summer schedule still covers the refill windows.
+
+### Dashboard notes
+- No new, renamed or removed entities.
+- `sensor.smart_pool_status` attributes `planned_schedule` (and the written schedule) in winter: only the night block (e.g. `22:00-02:00`), no 09:00/18:00 refill windows; the status `reason` text in winter now reads "... min at night (no refill windows in winter)".
+
 ## [1.0.3] - 2026-12-09 – Safe schedule writes and real verification
 
 ### Fixed

@@ -71,7 +71,9 @@
         "data_description": {
           "flow_medium_m3h": "Runtime = volume / flow, × (1 + 0.1 × (water − 20 °C)).",
           "summer_max_runtime_minutes": "When reached: manual + off until midnight (frost protection excepted).",
-          "schedule_change_threshold_minutes": "Rewrite the pool schedule only if the runtime differs by more than this (max. once per day)."
+          "schedule_change_threshold_minutes": "Rewrite the pool schedule only if the runtime differs by more than this (max. once per day).",
+          "refill_1_start": "Summer only. Included in the summer schedule.",
+          "refill_2_start": "Summer only. Included in the summer schedule."
         }
       },
       "winter": {
@@ -87,7 +89,7 @@
           "pump_verify_seconds": "Time to reach the min. power"
         },
         "data_description": {
-          "winter_runtime_minutes": "At night, plus the refill windows.",
+          "winter_runtime_minutes": "At night only. The refill windows apply in summer only.",
           "frost_temp_c": "manual + slow + on, continuously.",
           "extreme_frost_temp_c": "manual + medium + on."
         }
@@ -186,7 +188,9 @@
         "data_description": {
           "flow_medium_m3h": "Runtime = volume / flow, × (1 + 0.1 × (water − 20 °C)).",
           "summer_max_runtime_minutes": "When reached: manual + off until midnight (frost protection excepted).",
-          "schedule_change_threshold_minutes": "Rewrite the pool schedule only if the runtime differs by more than this (max. once per day)."
+          "schedule_change_threshold_minutes": "Rewrite the pool schedule only if the runtime differs by more than this (max. once per day).",
+          "refill_1_start": "Summer only. Included in the summer schedule.",
+          "refill_2_start": "Summer only. Included in the summer schedule."
         }
       },
       "winter": {
@@ -202,7 +206,7 @@
           "pump_verify_seconds": "Time to reach the min. power"
         },
         "data_description": {
-          "winter_runtime_minutes": "At night, plus the refill windows.",
+          "winter_runtime_minutes": "At night only. The refill windows apply in summer only.",
           "frost_temp_c": "manual + slow + on, continuously.",
           "extreme_frost_temp_c": "manual + medium + on."
         }
