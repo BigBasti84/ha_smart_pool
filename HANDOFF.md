@@ -9,6 +9,7 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 - Released: 2026-12-09
 - Changes and entity changes: `CHANGELOG.md` → `## [0.5.1]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
+- Installed in HA (2026-12-09 16:13): OK – installed_version v0.5.1; no entities listed in Dashboard notes; no errors from smart_pool_pump (only a startup warning that the outdoor temperature sensor was not yet available)
 
 ## Code requests
 
