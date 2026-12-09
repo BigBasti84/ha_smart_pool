@@ -162,6 +162,9 @@ class ActionLogSensor(SmartPoolSensorBase):
     _attr_name = "Action Log"
     _attr_unique_id = "smart_pool_action_log"
     _attr_icon = "mdi:history"
+    # The 50-entry list is shown live on the dashboard; recording it in the
+    # database on every change only bloats the recorder.
+    _unrecorded_attributes = frozenset({"entries"})
 
     @property
     def native_value(self):

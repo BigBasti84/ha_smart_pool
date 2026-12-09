@@ -115,9 +115,6 @@ _FLOW_FACTOR_HIGH = 1.0
 _FLOW_FACTOR_MEDIUM = 0.5   # kept as fallback constant; actual value read from config at runtime
 _FLOW_FACTOR_LOW = 0.25    # kept as fallback constant; actual value read from config at runtime
 _SUMMER_RUNTIME_TOLERANCE_MIN = 30
-_SUMMER_CHECK_BASE_TIME = "09:00"
-_SUMMER_CHECK_DELAY_MIN = 5
-_SUMMER_CHECK_OFFSETS_H = (0, 4, 8)
 
 
 class SmartPoolScheduler:
@@ -138,8 +135,6 @@ class SmartPoolScheduler:
         self.config[CONF_PUMP_SPEED_HIGH_VALUE] = DEFAULT_PUMP_SPEED_HIGH_VALUE
         self._previous_winter_state: str | None = None  # tracks last confirmed state for hysteresis
         self._summer_heat_demand_active: bool = False
-        self._summer_check_day: str | None = None
-        self._summer_checks_done: set[int] = set()
         self._interval_failure_notified: bool = False
         self._interval_retry_cancel: Any = None
         self._evaluating: bool = False  # guard against concurrent/overlapping evaluation calls
@@ -339,13 +334,6 @@ class SmartPoolScheduler:
         if factor > 1.0:
             factor = factor / 100.0
         return high * factor
-
-    def _calculate_target_runtime_minutes(self, data: dict[str, Any]) -> int:
-        if self.coordinator.season_mode == MODE_WINTER:
-            return int(self.config[CONF_WINTER_MIN_RUNTIME_MIN])
-        # Summer: derive from target volume at medium-speed reference rate for display
-        target_vol = self._calculate_target_volume_m3(data)
-        return int(target_vol / self._flow_medium_m3h() * 60.0)
 
     # ---------------------------------------------------------------------------
     # Summer volume-based control (v0.3+)
@@ -969,26 +957,6 @@ class SmartPoolScheduler:
         solar_state = self._get_state(solar_entity).strip().lower()
         return solar_state in {"on", "true", "1", "available", "excess", "surplus"}
 
-    async def _apply_summer_heat_mode(self, startup: bool, fail_fast: bool = False) -> None:
-        target = {
-            "kind": "select",
-            "entity_id": self.config[CONF_PUMP_MODE_SELECT],
-            "field": "pump_mode",
-            "before": self._get_state(self.config[CONF_PUMP_MODE_SELECT]),
-            "value": self.config[CONF_PUMP_MODE_HEAT_VALUE],
-        }
-
-        if target["before"] == target["value"]:
-            return
-
-        if self._is_test_mode:
-            self.coordinator.add_action_log("would_set", target["field"], target["before"], target["value"], False)
-            return
-
-        self.coordinator.mark_controller_update_started("summer_heat_mode")
-        ok = await self._apply_pump_mode_with_connectivity_check(target, startup=startup, fail_fast=fail_fast)
-        self.coordinator.mark_controller_update_finished(ok, "summer_heat_mode")
-
     async def _apply_continuous(self, speed: str, startup: bool, fail_fast: bool = False) -> None:
         targets = [
             {
@@ -1207,21 +1175,6 @@ class SmartPoolScheduler:
             total += minutes
         return total
 
-    def _summer_due_check_index(self, now: datetime, data: dict[str, Any]) -> int | None:
-        if data.get("pool_temp") is None:
-            return None
-
-        base = datetime.combine(now.date(), datetime.strptime(_SUMMER_CHECK_BASE_TIME, "%H:%M").time())
-        base += timedelta(minutes=_SUMMER_CHECK_DELAY_MIN)
-
-        for idx, offset_h in enumerate(_SUMMER_CHECK_OFFSETS_H):
-            if idx in self._summer_checks_done:
-                continue
-            check_time = base + timedelta(hours=offset_h)
-            if now >= check_time:
-                return idx
-        return None
-
     def _build_interval_targets(self, plan: list[tuple[str, str]]) -> list[dict[str, str]]:
         ordered_targets: list[dict[str, str]] = []
 
@@ -1251,17 +1204,18 @@ class SmartPoolScheduler:
 
         # Requested order per slot: to (end), from (start), speed.
         slot_targets = [
-            (CONF_SLOT1_END, plan[0][1], CONF_SLOT1_END, CONF_SLOT1_SPEED_SELECT, CONF_SLOT1_SPEED_LEVEL, "slot1_speed"),
-            (CONF_SLOT1_START, plan[0][0], CONF_SLOT1_START, None, None, None),
-            (CONF_SLOT2_END, plan[1][1], CONF_SLOT2_END, CONF_SLOT2_SPEED_SELECT, CONF_SLOT2_SPEED_LEVEL, "slot2_speed"),
-            (CONF_SLOT2_START, plan[1][0], CONF_SLOT2_START, None, None, None),
-            (CONF_SLOT3_END, plan[2][1], CONF_SLOT3_END, CONF_SLOT3_SPEED_SELECT, CONF_SLOT3_SPEED_LEVEL, "slot3_speed"),
-            (CONF_SLOT3_START, plan[2][0], CONF_SLOT3_START, None, None, None),
+            (CONF_SLOT1_END, plan[0][1]),
+            (CONF_SLOT1_START, plan[0][0]),
+            (CONF_SLOT2_END, plan[1][1]),
+            (CONF_SLOT2_START, plan[1][0]),
+            (CONF_SLOT3_END, plan[2][1]),
+            (CONF_SLOT3_START, plan[2][0]),
         ]
 
         # Build times in the requested order.
         time_targets = []
-        for config_key, value, field, _, _, _ in slot_targets:
+        for config_key, value in slot_targets:
+            field = config_key
             time_targets.append(
                 {
                     "kind": "time",
@@ -1277,11 +1231,11 @@ class SmartPoolScheduler:
             # 0/1 belong to slot1, 2/3 to slot2, 4/5 to slot3
             if idx in (1, 3, 5):
                 if idx == 1:
-                    entity_key, level_key, field = CONF_SLOT1_SPEED_SELECT, CONF_SLOT1_SPEED_LEVEL, "slot1_speed"
+                    entity_key, field = CONF_SLOT1_SPEED_SELECT, "slot1_speed"
                 elif idx == 3:
-                    entity_key, level_key, field = CONF_SLOT2_SPEED_SELECT, CONF_SLOT2_SPEED_LEVEL, "slot2_speed"
+                    entity_key, field = CONF_SLOT2_SPEED_SELECT, "slot2_speed"
                 else:
-                    entity_key, level_key, field = CONF_SLOT3_SPEED_SELECT, CONF_SLOT3_SPEED_LEVEL, "slot3_speed"
+                    entity_key, field = CONF_SLOT3_SPEED_SELECT, "slot3_speed"
                 entity_id = self.config.get(entity_key)
                 if entity_id:
                     slot_number = 1 if idx == 1 else (2 if idx == 3 else 3)
@@ -1302,7 +1256,9 @@ class SmartPoolScheduler:
                 "field": "pump_speed",
                 "value": self.config[CONF_PUMP_SPEED_MEDIUM_VALUE]
                 if self.coordinator.season_mode == MODE_SUMMER
-                else self._speed_level_to_option(self.config.get(CONF_SLOT1_SPEED_LEVEL, SPEED_LEVEL_LOW)),
+                else self._speed_level_to_option(
+                    self.config.get(CONF_WINTER_FILTRATION_SPEED_LEVEL, SPEED_LEVEL_LOW)
+                ),
             }
         )
         return ordered_targets
@@ -1599,46 +1555,6 @@ class SmartPoolScheduler:
             return self.config[CONF_PUMP_SPEED_MEDIUM_VALUE]
         return self.config[CONF_PUMP_SPEED_LOW_VALUE]
 
-    async def _set_time_entity(self, entity_id: str, value: str, field: str) -> None:
-        before = self._get_state(entity_id)
-        # Normalize both sides to HH:MM:SS before comparing
-        norm_before = (before + ":00") if before and len(before) == 5 else before
-        if norm_before == value:
-            return
-
-        if not self._entity_is_available_for_write(entity_id, field):
-            return
-
-        if self._is_test_mode:
-            self.coordinator.add_action_log("would_set", field, before, value, False)
-            return
-
-        domain = entity_id.split(".")[0]
-        try:
-            if domain == "time":
-                # HA time.set_value uses 'value' as the parameter name
-                await self.hass.services.async_call(
-                    "time",
-                    "set_value",
-                    {"entity_id": entity_id, "value": value},
-                    blocking=True,
-                )
-            elif domain == "input_datetime":
-                await self.hass.services.async_call(
-                    "input_datetime",
-                    "set_datetime",
-                    {"entity_id": entity_id, "time": value},
-                    blocking=True,
-                )
-            else:
-                _LOGGER.warning("Smart Pool: unsupported slot entity domain '%s' for %s", domain, entity_id)
-                return
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.error("Smart Pool: failed to set time entity %s to %s: %s", entity_id, value, err)
-            return
-
-        self.coordinator.add_action_log("set", field, before, value, True)
-
     async def _set_select(self, entity_id: str, option: str, field: str, force: bool = False) -> bool:
         before = self._get_state(entity_id)
         if not force and before == option:
@@ -1679,12 +1595,16 @@ class SmartPoolScheduler:
             return False
 
         service = "turn_on" if on else "turn_off"
-        await self.hass.services.async_call(
-            "homeassistant",
-            service,
-            {"entity_id": entity_id},
-            blocking=True,
-        )
+        try:
+            await self.hass.services.async_call(
+                "homeassistant",
+                service,
+                {"entity_id": entity_id},
+                blocking=True,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.error("Smart Pool: failed to switch %s %s: %s", entity_id, target, err)
+            return False
         self.coordinator.add_action_log("set", field, before, target, True)
         return True
 
