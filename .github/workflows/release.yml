@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)publish, e.g. v1.2.3"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Create GitHub release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve tag
+        id: tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          if [[ "${TAG#v}" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check manifest version matches tag
+        shell: bash
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          MANIFEST="$(ls custom_components/*/manifest.json | head -n1)"
+          MANIFEST_VERSION="$(jq -r .version "$MANIFEST")"
+          if [[ "$MANIFEST_VERSION" != "$VERSION" ]]; then
+            echo "::error file=${MANIFEST}::manifest.json version (${MANIFEST_VERSION}) does not match tag (${VERSION})"
+            exit 1
+          fi
+
+      - name: Build release notes
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -f "RELEASE_NOTES_${TAG}.md" ]]; then
+            cp "RELEASE_NOTES_${TAG}.md" release_notes.md
+          elif [[ -f CHANGELOG.md ]]; then
+            awk -v v="$VERSION" '
+              index($0, "## [" v "]") == 1 { found=1; next }
+              found && /^## \[/ { exit }
+              found { print }
+            ' CHANGELOG.md > release_notes.md
+          fi
+          if [[ ! -s release_notes.md ]]; then
+            echo "::warning::No release notes found for ${TAG}; using generated notes only."
+            : > release_notes.md
+          fi
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: ${{ steps.tag.outputs.tag }}
+          body_path: release_notes.md
+          generate_release_notes: true
+          prerelease: ${{ steps.tag.outputs.prerelease }}
