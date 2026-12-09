@@ -5,11 +5,10 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 ## Last release
 
 - Integration: Smart Pool Pump (`smart_pool_pump`)
-- Version: v0.5.0
+- Version: v0.5.1
 - Released: 2026-12-09
-- Changes and entity changes: `CHANGELOG.md` → `## [0.5.0]` → "Dashboard notes"
+- Changes and entity changes: `CHANGELOG.md` → `## [0.5.1]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
-- Installed in HA (2026-12-09 16:06): OK – installed_version v0.5.0; no entities listed in Dashboard notes; no errors from smart_pool_pump (only a startup warning that the outdoor temperature sensor was not yet available)
 
 ## Code requests
 
@@ -48,3 +47,6 @@ _No open requests._
    - No functional changes beyond what is already on `main` since the last release.
    - `manifest.json` version `0.5.0`; CHANGELOG `## [0.5.0] - <release date>` with `### Changed` (maintenance via Claude Code, CI validation + tag-based release workflow, MIT license, HANDOFF.md, Dashboard notes required per release) and `### Dashboard notes`: "No new, renamed or removed entities."
    - Done when: v0.5.0 GitHub release exists, Validate + Release workflows passed, "Last release" above updated.
+2. **2026-12-09: Release v0.5.1 (process test, no changes).** — Done in v0.5.1. Test of the chat → HANDOFF.md → Claude Code → HA install process, requested from Claude chat.
+   - No code changes. Only `manifest.json` version `0.5.1` and CHANGELOG `## [0.5.1] - <release date>` with `### Changed`: "Process test release, no functional changes." and `### Dashboard notes`: "No new, renamed or removed entities."
+   - Done when: v0.5.1 GitHub release exists, Validate + Release workflows passed, "Last release" above updated, v0.5.1 installed in HA (installed_version v0.5.1) and the install result noted under "Last release".

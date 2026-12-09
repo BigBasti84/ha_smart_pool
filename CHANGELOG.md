@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.1] - 2026-12-09 – Process test release
+
+### Changed
+- Process test release, no functional changes.
+
+### Dashboard notes
+- No new, renamed or removed entities.
+
 ## [0.5.0] - 2026-12-09 – Marker release: maintenance via Claude Code
 
 ### Changed
