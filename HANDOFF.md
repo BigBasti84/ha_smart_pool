@@ -9,6 +9,7 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 - Released: 2026-12-09
 - Changes and entity changes: `CHANGELOG.md` → `## [1.0.1]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
+- Installed in HA (2026-12-09 20:21): OK – installed_version v1.0.1, one restart. The 9 entities now have the documented IDs and are available: `switch.smart_pool_test_mode` (**on**), `switch.smart_pool_detailed_log` (off), `sensor.smart_pool_status` (`winter_normal`, test_mode true, outdoor 2.4 °C from `sensor.weather_station_netatmo_outdoor_temperatur`), `sensor.smart_pool_decision_log`, `sensor.smart_pool_unavailability` (unknown, no events yet), `binary_sensor.smart_pool_manual_hold` (off), `sensor.smart_pool_manual_hold_until` (unknown, no hold), `button.smart_pool_cancel_manual_hold`, `binary_sensor.smart_pool_pump_verified_running` (off). No `pool_smart_pool_*` entities remain (also none in dashboards/automations before the rename). Logbook entries attach to `sensor.smart_pool_status`. Kept entities unchanged and available. No errors or warnings from smart_pool_pump. Observation from the decision log (test mode, nothing written): "invalid schedule on the pool: intervals 1 and 3 overlap; intervals 2 and 3 overlap" – the integration would rewrite the winter schedule once test mode is off.
 
 ## Code requests
 
