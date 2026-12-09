@@ -9,6 +9,7 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 - Released: 2026-12-09
 - Changes and entity changes: `CHANGELOG.md` → `## [1.0.4]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
+- Installed in HA (2026-12-09 22:03): OK – installed_version v1.0.4, one restart (22:02), no log entries from smart_pool_pump. `select.smart_pool_season_mode` winter, `sensor.smart_pool_status` = `winter_normal`, reason "winter: outdoor 2.9 °C, 240 min at night (no refill windows in winter)", `planned_schedule` = `22:00-02:00, unused, unused` (no 09:00/18:00 refill windows), `schedule_problems` [], `pending_verifications` []. `switch.smart_pool_test_mode` off, `switch.smart_pool_detailed_log` on, `binary_sensor.smart_pool_manual_hold` off, `sensor.smart_pool_decision_log` and `sensor.smart_pool_unavailability` available. **Live result still open:** no schedule write yet; the pool still has 18:00-19:00, 04:00-06:00, 06:00-11:00 (slow, 480 min). The only rewrite reason is now the runtime difference (480 vs. 240 min), allowed once per day and already used today by the 20:42 write, so the first v1.0.4 write is expected right after midnight on 2026-12-10. Check then: `schedule_order`/`set`/`report` and `verified` (or `verify_failed`) in `sensor.smart_pool_decision_log`, and `time.pool_filtrationsintervall_*` ≥ 2 min later = 22:00–02:00 + two 00:00–00:00 intervals. If the pool rejects 22:00–02:00, a follow-up request for splitting at midnight is needed.
 
 ## Code requests
 
