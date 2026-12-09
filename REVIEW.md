@@ -33,42 +33,70 @@ Checked: `python3 -m py_compile` on every module, plus a scan for undefined name
 | B10 | `sensor.py` / `binary_sensor.py` / `select.py` / `button.py` | unique_ids are global (`smart_pool_*`), not tied to the config entry, so only one instance is possible. That is fine for now; just don't add a second entry. | — | Changing them would create new entities. |
 | B11 | `select.py` | `SeasonModeSelect.__init__` and `async_added_to_hass` both default and restore the season. When added, each select (Summer Heating only in summer) starts `async_run_now(force_schedule=True)` **with writes allowed and without fail-fast**. The platforms are set up after the no-write startup pass, so this select-triggered run is the first one that writes. It runs before HA has fully started, while `__init__` explicitly waits for `EVENT_HOMEASSISTANT_STARTED` before writing. Because of the `_evaluating` guard, the intended post-startup pass (fail-fast) can then be dropped. Suggestion: don't start runs from `async_added_to_hass`; let the post-startup pass do it. | Startup behaves as documented. | Changes when the first write after a restart happens, so it should be tested. |
 
-## (c) Entity scope – dashboard `smart-pool`
+## (c) Entity scope – dashboard `wohnzimmer-display` (redone 2026-12-09)
 
-View 0 = "Pool" (`pool-overview`), view 1 = "Daily Summary", view 2 = "Admin".
+`wohnzimmer-display` is the **only** consumer this scope is checked against. The dashboards `smart-pool` and `dashboard-luftungsanlage` are obsolete and are no reason to keep any entity, attribute or service.
 
-| Entity | View 0 | View 1 | View 2 | Attributes used |
-|---|---|---|---|---|
-| `select.smart_pool_season_mode` | ✔ | ✔ | ✔ | |
-| `select.smart_pool_summer_heating` | | | ✔ | |
-| `sensor.smart_pool_summer_pump_state` | ✔ | ✔ | ✔ | `volume_target_achieved` (0, 2), `flow_rate_m3h` (0, 2), `max_runtime_minutes` (0), `device_mode`, `device_switch` (2). **Unused:** `max_runtime_exceeded` |
-| `sensor.smart_pool_winter_state` | ✔ | ✔ | ✔ | |
-| `sensor.smart_pool_actual_volume` | ✔ | ✔ | ✔ | |
-| `sensor.smart_pool_target_volume` | ✔ | | ✔ | |
-| `sensor.smart_pool_actual_runtime` | ✔ | ✔ | ✔ | |
-| `sensor.smart_pool_backwash_reminder` | ✔ | | ✔ | `days_remaining`, `interval_days`, `last_backwash_date`. **Unused:** `days_since_backwash` |
-| `button.smart_pool_backwash_done` | ✔ | | | |
-| `sensor.smart_pool_daily_summary` | | ✔ | | `heat_hours`, `filtration_hours`, `winter_*_hours`, `volume_m3`, `target_volume_m3`, `volume_target_achieved`, `summer_pump_state`, `winter_state`. **Unused:** `max_runtime_exceeded`, `season_mode` |
-| `button.smart_pool_force_check` | | | ✔ | |
-| `binary_sensor.smart_pool_test_mode` | | | ✔ | |
-| `sensor.smart_pool_outdoor_temperature` | | | ✔ | |
-| `sensor.smart_pool_pool_temperature` | | | ✔ | |
-| `sensor.smart_pool_target_runtime` | | | ✔ | (always `unknown` in summer) |
-| `sensor.smart_pool_planned_slots` | | | ✔ | (winter only) |
-| `sensor.smart_pool_controller_update` | | | ✔ | `last_at`, `context`. **Unused:** `last_result` (same as the state) |
-| `sensor.smart_pool_action_log` | | | ✔ | `entries` |
+How it was checked (read-only): the full dashboard config (config hash `fd3ea22c9da4f972`, 8 views, all cards are `custom:button-card` templates `homio_*`) plus the inline dashboard JS resources the templates call. The cards render through `window.HM.*`, defined in the inline resource "HM – shared logic for the Wohnzimmer wall dashboard" and extended by "HMR" (which overrides `HM.poolMini` and `HM.winter`). "HMK" (kids' dashboards), "HMA" (cars) and the football card have no Smart Pool references. Both `triggers_update` lists and the JS were searched for every entity ID and every attribute this integration creates.
 
-Services `smart_pool_pump.set_season_mode`, `recalculate_now`, `run_now`: not used by the dashboard. They duplicate the season select and the "Force Check" button. `recalculate_now` only affects winter slot planning.
+Consumers on `wohnzimmer-display`:
+- `HM.pool`: the `homio_pool_body` card on view `pool` ("Smart Pool" panel, "Rückspülung" panel).
+- `homio_head_pool`: the Pool view header ("Sommerbetrieb/Winterbetrieb").
+- `HM.poolMini` (HMR version): the pool tile next to the Wohnzimmer card, summer only – backwash badge at ≤ 2 days.
+- `HM.alerts`: the notices list (`homio_hinweise`, `homio_meldungen_pop`) – "Rückspülung fällig" at ≤ 0 days.
+- Pump status, mode, speed and filtration on the dashboard come from the pool controller's own entities (`select.pool_pumpenmodus`, `select.pool_pumpendrehzahl`, `switch.pool_filtration_2`, `sensor.pool_pumpe_leistung`). The dashboard's winter/summer switch is `input_boolean.wintermodus`, **not** `select.smart_pool_season_mode`.
 
-### Removal / simplification candidates (no changes made yet)
+✔ = used, ✘ = not used, (✘) = read in JS but never displayed (dead variable). "trigger" = listed in a `triggers_update`.
 
-1. Every entity is used at least on the Admin view, so no entity is clearly unnecessary. Candidates if the Admin view is slimmed down: `sensor.smart_pool_target_runtime` and `sensor.smart_pool_planned_slots` (winter-only debug), `sensor.smart_pool_controller_update` (could become attributes of the action log).
-2. Remove the unused attributes listed above, and the services that duplicate entities (`set_season_mode`, `run_now`).
-3. `sensor.smart_pool_daily_summary` duplicates `actual_runtime` (state = runtime/60) and `actual_volume`/`target_volume` (attributes). View 1 could read those sensors directly and keep only the per-mode hours here.
-4. View 0's markdown shows "Max. Laufzeit/Tag" from `max_runtime_minutes`. In winter this attribute holds the *winter minimum* runtime, so the label is misleading in winter.
-5. Logic simplifications: B2 (one notify per tick), B7 (remove summer slot code), B11 (no duplicate startup runs), and a single parsed-config object instead of reading `self.config.get(...)` with `float(...)`/`int(...)` dozens of times per tick.
+| Entity | Used | Where / what is read |
+|---|---|---|
+| `select.smart_pool_season_mode` | ✔ | state only: `HM.pool` "Saison", `homio_head_pool` header; triggers. Display only, the dashboard never sets it |
+| `select.smart_pool_summer_heating` | ✘ | |
+| `sensor.smart_pool_actual_runtime` | ✔ | state: `HM.pool` "Laufzeit heute"; trigger |
+| `sensor.smart_pool_backwash_reminder` – **state** (`due`/`ok`) | ✘ | the dashboard computes "due" itself from `days_remaining` |
+| ↳ attribute `days_remaining` | ✔ | `HM.pool`, `HM.poolMini`, `HM.alerts`; triggers in 4 templates |
+| ↳ attribute `interval_days` | ✔ | `HM.pool` (progress bar, "Intervall N Tage") |
+| ↳ attribute `last_backwash_date` | ✔ | `HM.pool` ("zuletzt DD.MM.YYYY") |
+| ↳ attribute `days_since_backwash` | ✘ | |
+| `button.smart_pool_backwash_done` | ✔ | `HM.pool` "Erledigt" (`button.press`) |
+| `sensor.smart_pool_winter_state` | (✘) | trigger in `homio_pool_body`; read into `ws` in `HM.pool` but never shown |
+| `sensor.smart_pool_summer_pump_state` (+ attributes `flow_rate_m3h`, `volume_target_achieved`, `max_runtime_exceeded`, `device_mode`, `device_switch`, `max_runtime_minutes`) | (✘) | read into `ps` in `HM.pool` but never shown; no attribute is read |
+| `sensor.smart_pool_target_runtime` | (✘) | read into `trt` in `HM.pool` but never shown |
+| `sensor.smart_pool_actual_volume` | ✘ | |
+| `sensor.smart_pool_target_volume` | ✘ | |
+| `sensor.smart_pool_daily_summary` (+ 12 attributes) | ✘ | |
+| `sensor.smart_pool_outdoor_temperature` | ✘ | the dashboard shows the Netatmo sensor directly |
+| `sensor.smart_pool_pool_temperature` | ✘ | the dashboard shows `sensor.pool_temperatur` directly |
+| `sensor.smart_pool_planned_slots` | ✘ | |
+| `sensor.smart_pool_controller_update` (+ `last_at`, `last_result`, `context`) | ✘ | |
+| `sensor.smart_pool_action_log` (+ `entries`) | ✘ | |
+| `binary_sensor.smart_pool_test_mode` | ✘ | |
+| `button.smart_pool_force_check` | ✘ | |
+
+Services `smart_pool_pump.set_season_mode`, `recalculate_now`, `run_now`: not used by `wohnzimmer-display`.
+
+Summary: 4 of 18 entities are really used (`select.smart_pool_season_mode` state, `sensor.smart_pool_actual_runtime` state, 3 attributes of `sensor.smart_pool_backwash_reminder`, `button.smart_pool_backwash_done`). 3 more are read in `HM.pool` but never displayed. None of the 3 services is used.
+
+### Removal / simplification candidates (suggestions only, no changes made)
+
+"Not on the dashboard" does not always mean "can be removed": some entities are **control inputs or the operator's only window into pump control**. They are marked "decision".
+
+1. **Remove – pure display/statistics, unused:** `sensor.smart_pool_daily_summary` (duplicates `actual_runtime`/`actual_volume`/`target_volume`; also removes the per-mode minute counters in the coordinator), `sensor.smart_pool_outdoor_temperature` and `sensor.smart_pool_pool_temperature` (the dashboard reads the source sensors), `sensor.smart_pool_planned_slots`, `sensor.smart_pool_controller_update`. 5 entities.
+2. **Remove or turn into attributes – volume sensors:** `sensor.smart_pool_actual_volume` and `sensor.smart_pool_target_volume` are unused, but the summer logic is volume-based. Either drop them as entities (the coordinator keeps the values internally) or keep one of them for statistics. Decision.
+3. **Remove the dead dashboard reads (dashboard side):** `HM.pool` reads `sensor.smart_pool_winter_state`, `sensor.smart_pool_summer_pump_state` and `sensor.smart_pool_target_runtime` into variables that are never rendered, and `homio_pool_body` triggers on `winter_state`. Then the integration could drop `summer_pump_state` (with its 6 attributes) and `target_runtime`. **But:** `winter_state` is the only visible sign of D1 (`waiting_for_sensors`) and of freeze protection. Keep it until D1 is decided, and consider *showing* it on the Pool view instead (dashboard edit).
+4. **`sensor.smart_pool_backwash_reminder`:** keep `days_remaining`, `interval_days`, `last_backwash_date`; drop `days_since_backwash`. The `due`/`ok` state could stay (cheap), or carry `days_remaining` as the state.
+5. **Decision – control/diagnostic entities that are not on the dashboard:** `select.smart_pool_summer_heating` (turns solar heating on/off; without it this is only possible via the options flow), `binary_sensor.smart_pool_test_mode` (test mode is currently ON in HA; the dashboard does not show it), `button.smart_pool_force_check`, `sensor.smart_pool_action_log` (the only record of what the scheduler did). Removing them loses operator control or diagnostics; moving them to "diagnostic/config" entity categories (hidden from the default UI) is an alternative.
+6. **`select.smart_pool_season_mode` vs. `input_boolean.wintermodus`:** the dashboard decides winter/summer from `input_boolean.wintermodus` and only *displays* the integration's season. If both are kept, they can disagree. Suggestion: one source of truth (e.g. an automation that sets the select from the boolean, or the dashboard reads the select). Decision.
+7. **Services:** `set_season_mode` and `run_now` duplicate the season select and the Force Check button; `recalculate_now` only affects winter slot planning. All three are unused here. Remove them unless automations use them (not checked in this request).
+8. **Bundled dashboard:** `custom_components/smart_pool_pump/dashboard/dashboard.yaml` is the old `smart-pool` layout. It is obsolete and can be removed from the repo.
+9. **Logic simplifications (unchanged):** B2 (one notify per tick), B7 (remove summer slot code), B11 (no duplicate startup runs), and a single parsed-config object instead of reading `self.config.get(...)` with `float(...)`/`int(...)` dozens of times per tick.
+
+Net effect if 1, 3 (without `winter_state`) and 4 are accepted: 7 fewer entities and 1 fewer attribute, with no visible change on `wohnzimmer-display`. A release with these removals needs "Dashboard notes" listing each removed entity and attribute.
+The former item "View 0's markdown shows 'Max. Laufzeit/Tag'" is dropped: it referred to the obsolete `smart-pool` dashboard.
 
 ## (d) Logic gaps, contradictions and unclear behaviour
+
+_Re-checked 2026-12-09 against `wohnzimmer-display`: none of D1–D12 depended on the old `smart-pool` dashboard, so they all still apply. What the Wohnzimmer dashboard changes: it does not show `winter_state`, test mode or the action log, so D1 (winter logic and freeze protection inactive) is **not visible anywhere** on the dashboard the household uses (see (c) item 3). D12 (backwash interval switches with the season) is visible on `wohnzimmer-display`: `days_remaining`/`interval_days` drive the "Rückspülung" panel, the summer tile badge and the "Rückspülung fällig" notice._
 
 **D1 – Winter logic never runs (critical, needs a decision).** In commit a722b91 ("gate pool_temp cache on pump running…"), the key `outdoor_temp_available` was dropped from the coordinator snapshot. The variable is still computed, but it is never put into the dict. `_evaluate_body` reads `data.get("outdoor_temp_available", False)` and always returns early with `winter_state = waiting_for_sensors`.
 Live check (2026-12-09 ~16:40): `sensor.smart_pool_winter_state = waiting_for_sensors`, while `sensor.smart_pool_outdoor_temperature = 1.5` °C (below the default freeze threshold of 2.0 °C). **Freeze protection, extreme-freeze protection and winter slot planning are all inactive.** The pump only runs whatever program the controller itself has.
