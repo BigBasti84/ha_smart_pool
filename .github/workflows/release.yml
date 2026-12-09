@@ -77,6 +77,26 @@ jobs:
             exit 1
           fi
 
+      - name: Check CHANGELOG has Dashboard notes
+        shell: bash
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > changelog_section.md
+          if [[ ! -s changelog_section.md ]]; then
+            echo "::error file=CHANGELOG.md::No CHANGELOG.md section for ${VERSION}"
+            exit 1
+          fi
+          if ! grep -q '^### Dashboard notes' changelog_section.md; then
+            echo "::error file=CHANGELOG.md::CHANGELOG.md section ${VERSION} has no '### Dashboard notes'"
+            exit 1
+          fi
+
       - name: Build release notes
         shell: bash
         env:

@@ -2,6 +2,124 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.21] - 2026-05-22 – Summer heat debug info in action log ticks
+
+### Changed
+- Every summer `tick` entry in the action log now ends with a `heat(...)` block: pool temperature, heat target, hysteresis, heat demand, solar excess and whether summer heating is enabled. This shows why heating did or did not start.
+- Summer heat decision moved into one helper, so the tick reason and the actual decision use the same check.
+
+### Dashboard notes
+- No new, renamed or removed entities.
+- `sensor.smart_pool_action_log`: `tick` entries are longer (new `heat(temp=…,target=…,hyst=…,demand=…,solar=…,enabled=…)` suffix). Cards that show the raw reason text may need more width.
+- `dashboard/dashboard.yaml` reworked (layout only).
+
+## [0.4.20] - 2026-05-22 – Pool temp only from running pump, manual backwash-done button
+
+### Added
+- **Backwash Done button**: records today as the last backwash date and clears the "due" flag.
+
+### Changed
+- Pool temperature is cached only while the pump is running again; readings from stagnant water no longer skew the daily volume target.
+
+### Removed
+- Automatic backwash detection from the backwash binary sensor (start/stop listener, pump freeze during backwash, runtime/volume pause). Backwash is now recorded with the button only. The "backwash sensor" option still exists in the config flow but is no longer used.
+
+### Dashboard notes
+- New: `button.smart_pool_backwash_done`.
+- Removed attribute `backwash_active` from `sensor.smart_pool_summer_pump_state`, `sensor.smart_pool_daily_summary` and `sensor.smart_pool_backwash_reminder`. Cards or conditions using it must be changed.
+- `dashboard/dashboard.yaml`: backwash card gained the Backwash Done button.
+
+## [0.4.19] - 2026-05-21 – Configurable medium/low pump speed flow factors
+
+### Changed
+- `summer_pump_flow_m3h` is now the **High-speed (max)** flow rate. Medium and Low/Heat flow are derived from it with two new options: **Medium speed factor** (default 50 %) and **Low / Heat speed factor** (default 25 %). Check the configured flow value after updating.
+
+### Dashboard notes
+- No entity changes. Volume and flow values can change after updating because of the new flow calculation.
+
+## [0.4.18] - 2026-05-21 – Dashboard refinements
+
+### Added
+- `max_runtime_minutes` attribute on the Summer Pump State sensor (summer max runtime in summer mode, winter minimum runtime in winter mode).
+
+### Changed
+- Dashboard: flow rate shown in the volume bar, runtime display fixed in summer mode, Smart Pool section reordered.
+
+### Dashboard notes
+- New attribute `max_runtime_minutes` on `sensor.smart_pool_summer_pump_state`.
+- `dashboard/dashboard.yaml` updated (flow rate in volume bar, runtime display, section order).
+
+## [0.4.17] - 2026-05-21 – Backwash reminder, heating boolean sync, overview dashboard
+
+### Added
+- **Backwash Reminder sensor**: `ok` / `due`, based on a backwash interval of 10 days in summer and 21 days in winter (defaults, not yet configurable in the UI).
+- Optional sync of an `input_boolean` with the summer "heat" state (`heating_tracking_boolean`), to track solar-heating power use. Not yet configurable in the UI.
+- Overview dashboard and admin view; progress bar cards for volume and backwash.
+- `main_dashboard_input.yaml` with cards for the main dashboard.
+
+### Dashboard notes
+- New: `sensor.smart_pool_backwash_reminder` with attributes `last_backwash_date`, `days_since_backwash`, `days_remaining`, `interval_days` (and `backwash_active`, removed again in 0.4.20).
+- `dashboard/dashboard.yaml` heavily extended (overview, admin view, progress bars).
+
+## [0.4.16] - 2026-05-21 – Anchored volume hysteresis
+
+### Fixed
+- The daily volume target reopens only when the target grows beyond the value it had when the pump last stopped, plus the volume hysteresis. This replaces the day-long lock from 0.4.15 and fixes under-filtration when a stale pool temperature at startup produced a too-low target.
+
+### Dashboard notes
+- No entity changes.
+
+## [0.4.15] - 2026-05-21 – Priming race fix, volume target lock
+
+### Fixed
+- Temperature priming only starts if the pump was actually switched on; if entities are unavailable at startup, the next tick retries instead of holding for 3 minutes.
+- Once the daily volume target is met it stays met until midnight, stopping the start/stop staircase as the pool warms up (replaced by anchored hysteresis in 0.4.16).
+
+### Dashboard notes
+- No entity changes.
+
+## [0.4.14] - 2026-05-21 – Actual device state vs wanted state
+
+### Added
+- Summer Pump State sensor exposes the real pump mode and switch state next to the wanted state.
+
+### Dashboard notes
+- New attributes `device_mode` and `device_switch` on `sensor.smart_pool_summer_pump_state`.
+- `dashboard/dashboard.yaml`: Summer Filtration Progress card shows wanted vs device state with ✅/❌.
+
+## [0.4.13] - 2026-05-21 – Timezone fix for day-start comparison
+
+### Fixed
+- The scheduler compared the UTC hour against the local day-start hour, so the pump could start and stop on alternate ticks. All time comparisons now use Home Assistant's local timezone.
+
+### Dashboard notes
+- No entity changes.
+
+## [0.4.12] - 2026-05-21 – Pool temperature priming fallback
+
+### Added
+- If the pool temperature is unknown at a summer evaluation (e.g. after a restart), the pump runs in filtration for 3 minutes to get a fresh reading, then re-evaluates. At most once per day.
+
+### Dashboard notes
+- No entity changes. The action log can show `temp_priming` while this runs.
+
+## [0.4.11] - 2026-05-21 – Force-check button, 1-minute sensor polling
+
+### Added
+- **Force Check button**: runs a scheduler evaluation immediately.
+- `smart_pool_pump.run_now` service for automations.
+
+### Changed
+- Sensors refresh every minute; the scheduler still evaluates every 5 minutes (configurable).
+
+### Fixed
+- Pool temperature is cached whenever the sensor has a valid reading, so it no longer shows Unknown after a restart while the pump is off (changed again in 0.4.20).
+
+### Dashboard notes
+- New: `button.smart_pool_force_check`.
+- New service: `smart_pool_pump.run_now`.
+- `dashboard/dashboard.yaml`: Force Check button added to the status card.
+
 ## [0.4.10] – Per-tick evaluation logged to action log
 
 ### Added
