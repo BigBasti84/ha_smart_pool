@@ -2,9 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased] – planned 1.0.0: rewrite for Vistapool
+## [1.0.0] - 2026-12-09 – Rewrite for Vistapool
 
-Not released yet (no tag, `manifest.json` still 0.5.2). Planned as **1.0.0** (breaking: entities removed, config entry migrated to version 2).
+Breaking: entities removed, config entry migrated to version 2.
 
 ### Changed
 - Complete rewrite of `custom_components/smart_pool_pump/` for the Vistapool controller (built-in Vistapool integration). The logic is described in `docs/LOGIC.md`.

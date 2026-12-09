@@ -5,11 +5,10 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 ## Last release
 
 - Integration: Smart Pool Pump (`smart_pool_pump`)
-- Version: v0.5.2
+- Version: v1.0.0
 - Released: 2026-12-09
-- Changes and entity changes: `CHANGELOG.md` → `## [0.5.2]` → "Dashboard notes"
+- Changes and entity changes: `CHANGELOG.md` → `## [1.0.0]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
-- Installed in HA (2026-12-09 16:25): OK – installed_version v0.5.2; no entities listed in Dashboard notes; no errors from smart_pool_pump (only a startup warning that the outdoor temperature sensor was not yet available)
 
 ## Code requests
 
@@ -106,3 +105,7 @@ _No open requests._
      5. **Status in test mode:** `sensor.smart_pool_status` keeps the logical state (frost, summer_filtration, …); test mode is exposed as an attribute (`test_mode: true`), not as a status value.
      6. **Summer max runtime: yes** — switch to `manual` + off for the rest of the day and return to `auto` (or the season's state) at midnight.
      7. **New requirement – track unavailability:** after every write (schedule, mode, switch, speed, heating temperature) measure how long the Vistapool entities are `unavailable` and how long until the written values read back correctly. Log each event (time, what was written, unavailable duration, time to verified) in the decision log, and expose statistics (last, average, max duration over the last 30 days) as attributes of a diagnostic sensor (e.g. `sensor.smart_pool_unavailability`), so the grace/verify timings can be tuned later. Keep the timings configurable.
+7. **2026-12-09: Release v1.0.0 – rewrite for Vistapool** — Done in v1.0.0. Released 2026-12-09 (manifest 1.0.0, CHANGELOG `## [1.0.0]`); install result under "Last release".
+   - What: Release everything on `main` since v0.5.2 as **v1.0.0** following CLAUDE.md: `manifest.json` version `1.0.0`, turn `## [Unreleased]` in CHANGELOG into `## [1.0.0] - <release date>` (keep the complete Dashboard notes), tag, push, Release workflow. Then install via Marketplace, restart HA and verify as usual. Entity check: config entry migrated to version 2 and loaded, `switch.smart_pool_test_mode` is **on** after the install (must stay on – the integration must not write to the pool), all new entities from the Dashboard notes exist, removed ones are gone, `sensor.smart_pool_status` has a valid state. If test mode is not on after the install, report PROBLEM. No Dashboard line: Claude chat handles the dashboards.
+   - Why: The user approved the release (2026-12-09 19:46); Claude chat builds the new dashboards right after the install.
+   - Done when: v1.0.0 GitHub release exists, Validate + Release workflows passed, HA shows installed_version v1.0.0, the integration is loaded without errors, "Last release" says "Installed in HA (...): OK" with the entity check result.
