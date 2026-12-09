@@ -7,7 +7,8 @@ PLATFORMS = ["sensor", "binary_sensor", "select", "button", "switch"]
 
 CONFIG_VERSION = 2
 # Minor 2 (1.0.1): one-time rename of the 1.0.0 entity IDs to the documented ones.
-CONFIG_MINOR_VERSION = 2
+# Minor 3 (1.0.2): one-time fix of interval start/end entities mapped the wrong way round.
+CONFIG_MINOR_VERSION = 3
 
 DEVICE_NAME = "Smart Pool"
 

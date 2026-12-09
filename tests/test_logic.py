@@ -59,6 +59,26 @@ def test_validate_schedule_detects_overlap_and_unknown():
     assert L.validate_schedule([(0, 0), (0, 0), (540, 600)]) == []
 
 
+
+def test_validate_schedule_touching_intervals_do_not_overlap():
+    # Live pool schedule 2026-12-09: 1 = 18:00-19:00, 2 = 04:00-06:00, 3 = 06:00-11:00
+    live = [(1080, 1140), (240, 360), (360, 660)]
+    assert L.validate_schedule(live) == []
+    # touching across midnight: 22:00-00:00 and 00:00-02:00
+    assert L.validate_schedule([(1320, 0), (0, 120), (0, 0)]) == []
+    # end of one == start of the other, either order
+    assert L.validate_schedule([(360, 660), (240, 360), (0, 0)]) == []
+
+
+def test_live_schedule_read_with_swapped_interval_3_overlaps():
+    # Before 1.0.2 interval 3 was read as 11:00-06:00 (start/end entities swapped).
+    # That is what produced the false "overlap" problems; the mapping fix restores 06:00-11:00.
+    swapped = [(1080, 1140), (240, 360), (660, 360)]
+    assert L.validate_schedule(swapped) == ["intervals 1 and 3 overlap", "intervals 2 and 3 overlap"]
+    parsed = (L.parse_hhmm("06:00:00"), L.parse_hhmm("11:00:00"))
+    assert parsed == (360, 660)
+    assert L.validate_schedule([(1080, 1140), (240, 360), parsed]) == []
+
 # --- summer runtime -----------------------------------------------------------
 def test_summer_runtime_rule_of_thumb():
     # 45 m³ / 6 m³/h = 7.5 h at 20 °C

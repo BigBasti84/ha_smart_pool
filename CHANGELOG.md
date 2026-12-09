@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.2] - 2026-12-09 – Fix interval 3 start/end mapping
+
+### Fixed
+- Interval 3 of the pool schedule was read with start and end swapped (`active_schedule` showed `11:00-06:00` instead of `06:00-11:00`). Cause: the config entry from 0.5.x mapped interval 3 start to `time.pool_filtrationsintervall_3_ende` and end to `..._3_start`, and the 1.0.0 migration kept that. One-time migration (config entry 2.2 → 2.3) swaps start/end entities of any interval whose start entity ends in `_ende`/`_end` and whose end entity ends in `_start` (logged as a warning). This also removes the false "intervals 1 and 3 overlap; intervals 2 and 3 overlap" problems and the schedule rewrite planned because of them.
+- Intervals that only touch (e.g. 04:00–06:00 and 06:00–11:00) are confirmed not to count as overlapping.
+
+### Added
+- Unit tests for the interval mapping fix (live entry values) and for touching intervals with the live schedule (18:00–19:00, 04:00–06:00, 06:00–11:00).
+
+### Dashboard notes
+- No new, renamed or removed entities.
+- `sensor.smart_pool_status` attribute `active_schedule` now shows interval 3 correctly (`06:00-11:00`); `schedule_problems` is empty for a valid pool schedule.
+
 ## [1.0.1] - 2026-12-09 – Documented entity IDs
 
 ### Fixed

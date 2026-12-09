@@ -1,4 +1,6 @@
-"""Config entry migrations (v1 0.x -> v2 1.0.0, v2.1 -> v2.2 entity IDs). No Home Assistant imports."""
+"""Config entry migrations (v1 0.x -> v2 1.0.0, v2.1 -> v2.2 entity IDs, v2.2 -> v2.3 interval mapping).
+
+No Home Assistant imports."""
 
 from __future__ import annotations
 
@@ -84,7 +86,35 @@ def migrate_v1_data(old: dict[str, Any]) -> dict[str, Any]:
     # v1 had only one fallback sensor; it becomes fallback 2 (weather entity is fallback 1).
     # The v1 "pump speed select" pointed at a timer-interval speed; 1.0.0 uses the
     # manual speed select (default select.pool_pumpendrehzahl) - not migrated.
+    new, _ = fix_swapped_intervals(new)
     return new
+
+
+def _is_end_entity(entity_id: str) -> bool:
+    return entity_id.endswith(("_ende", "_end"))
+
+
+def _is_start_entity(entity_id: str) -> bool:
+    return entity_id.endswith("_start")
+
+
+def fix_swapped_intervals(data: dict[str, Any]) -> tuple[dict[str, Any], list[int]]:
+    """Swap interval start/end entities that are clearly mapped the wrong way round.
+
+    The v0.x entry had interval 3 configured as start = `..._3_ende`, end = `..._3_start`;
+    the v1 -> v2 migration kept that, so the active schedule was read (and would be
+    written) with start and end swapped. An interval is swapped only when the start
+    entity ID ends in `_ende`/`_end` AND the end entity ID ends in `_start`.
+    Returns (new data, list of swapped interval numbers 1..3).
+    """
+    new = dict(data)
+    swapped: list[int] = []
+    for i, (start_key, end_key) in enumerate(zip(CONF_INTERVAL_STARTS, CONF_INTERVAL_ENDS), start=1):
+        start, end = str(new.get(start_key) or ""), str(new.get(end_key) or "")
+        if start and end and _is_end_entity(start) and _is_start_entity(end):
+            new[start_key], new[end_key] = end, start
+            swapped.append(i)
+    return new, swapped
 
 
 def entity_id_renames(

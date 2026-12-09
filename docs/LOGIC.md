@@ -163,3 +163,9 @@ Runtime settings (stored, not options): season, summer heating on/off, **test mo
 
 - Every entity sets its documented entity ID (`const.ENTITY_IDS`, keyed by unique_id), so new installs do not depend on the device name. Existing registry entries keep their entity ID.
 - Config entry minor version 2 (`async_migrate_entry` → `migration.entity_id_renames`, unit test `tests/test_entity_ids.py`): runs once and renames the 9 entities new in 1.0.0 from their device-name-prefixed IDs (e.g. `sensor.pool_smart_pool_status`) to the documented IDs. unique_ids stay; a rename is skipped (warning in the log) when the target ID is in use. Test mode and the other settings live in the integration's store (keyed by the config entry), so they are not affected.
+
+## Interval mapping fix, migration 2.2 → 2.3 (1.0.2)
+
+- The 0.5.x entry had interval 3 configured as start = `time.pool_filtrationsintervall_3_ende`, end = `time.pool_filtrationsintervall_3_start`. The v1 → v2 migration kept that, so the active schedule showed interval 3 as `11:00-06:00` instead of `06:00-11:00`, the validation reported false overlaps, and a schedule rewrite would have written start and end swapped.
+- Config entry minor version 3 (`async_migrate_entry` → `migration.fix_swapped_intervals`, unit tests in `tests/test_migration.py`): runs once on entry data and options and swaps an interval's start/end entities only when the start entity ID ends in `_ende`/`_end` and the end entity ID ends in `_start`. Every swap is logged as a warning. `migrate_v1_data` applies the same fix.
+- Intervals that only touch (one ends at 06:00, the next starts at 06:00) do not overlap (`[start, end)` segments; tests in `tests/test_logic.py`).

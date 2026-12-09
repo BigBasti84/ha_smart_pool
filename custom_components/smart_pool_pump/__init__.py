@@ -10,7 +10,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import CONFIG_MINOR_VERSION, CONFIG_VERSION, CURRENT_ENTITIES, DOMAIN, PLATFORMS
 from .controller import SmartPoolController
-from .migration import entity_id_renames, migrate_v1_data
+from .migration import entity_id_renames, fix_swapped_intervals, migrate_v1_data
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -22,10 +22,21 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         data = migrate_v1_data({**entry.data, **entry.options})
         hass.config_entries.async_update_entry(entry, data=data, options={}, version=CONFIG_VERSION, minor_version=1)
         _LOGGER.info("Smart Pool: migrated config entry to version %s (Vistapool rewrite)", CONFIG_VERSION)
-    if entry.version == CONFIG_VERSION and entry.minor_version < CONFIG_MINOR_VERSION:
+    if entry.version == CONFIG_VERSION and entry.minor_version < 2:
         _rename_entities_1_0_1(hass, entry)
-        hass.config_entries.async_update_entry(entry, minor_version=CONFIG_MINOR_VERSION)
+        hass.config_entries.async_update_entry(entry, minor_version=2)
+    if entry.version == CONFIG_VERSION and entry.minor_version < 3:
+        _fix_interval_mapping_1_0_2(hass, entry)
     return True
+
+
+def _fix_interval_mapping_1_0_2(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Once: swap interval start/end entities that are mapped the wrong way round (data and options)."""
+    data, swapped_data = fix_swapped_intervals(dict(entry.data))
+    options, swapped_options = fix_swapped_intervals(dict(entry.options)) if entry.options else ({}, [])
+    for idx in sorted(set(swapped_data) | set(swapped_options)):
+        _LOGGER.warning("Smart Pool: interval %s start/end entities were swapped in the configuration; fixed", idx)
+    hass.config_entries.async_update_entry(entry, data=data, options=options, minor_version=3)
 
 
 def _rename_entities_1_0_1(hass: HomeAssistant, entry: ConfigEntry) -> None:

@@ -50,3 +50,43 @@ def test_migration_drops_unused_v1_keys():
                  "summer_mandatory_2_start", "summer_heat_target_temp_c"):
         assert gone not in new
     assert set(new) == set(C.DEFAULTS)
+
+
+# Interval mapping of the live entry before 1.0.2 (interval 3 swapped, carried over from 0.5.x).
+LIVE_INTERVALS = {
+    C.CONF_INTERVAL_STARTS[0]: "time.pool_filtrationsintervall_1_start",
+    C.CONF_INTERVAL_ENDS[0]: "time.pool_filtrationsintervall_1_ende",
+    C.CONF_INTERVAL_STARTS[1]: "time.pool_filtrationsintervall_2_start",
+    C.CONF_INTERVAL_ENDS[1]: "time.pool_filtrationsintervall_2_ende",
+    C.CONF_INTERVAL_STARTS[2]: "time.pool_filtrationsintervall_3_ende",
+    C.CONF_INTERVAL_ENDS[2]: "time.pool_filtrationsintervall_3_start",
+}
+
+
+def test_fix_swapped_intervals_live_entry():
+    new, swapped = M.fix_swapped_intervals({**C.DEFAULTS, **LIVE_INTERVALS})
+    assert swapped == [3]
+    for i in range(3):
+        assert new[C.CONF_INTERVAL_STARTS[i]] == C.DEFAULTS[C.CONF_INTERVAL_STARTS[i]]
+        assert new[C.CONF_INTERVAL_ENDS[i]] == C.DEFAULTS[C.CONF_INTERVAL_ENDS[i]]
+    assert new[C.CONF_INTERVAL_STARTS[2]].endswith("_3_start")
+    assert new[C.CONF_INTERVAL_ENDS[2]].endswith("_3_ende")
+
+
+def test_fix_swapped_intervals_leaves_correct_and_unclear_mappings():
+    new, swapped = M.fix_swapped_intervals(dict(C.DEFAULTS))
+    assert swapped == [] and new == C.DEFAULTS
+    # Not clearly swapped (only one side looks wrong, or custom names): unchanged.
+    odd = {**C.DEFAULTS, C.CONF_INTERVAL_STARTS[0]: "time.custom_a", C.CONF_INTERVAL_ENDS[0]: "time.x_start"}
+    assert M.fix_swapped_intervals(odd) == (odd, [])
+
+
+def test_migration_v1_fixes_swapped_interval():
+    old = dict(V1)
+    old.update({
+        "slot3_start_entity": "time.pool_filtrationsintervall_3_ende",
+        "slot3_end_entity": "time.pool_filtrationsintervall_3_start",
+    })
+    new = M.migrate_v1_data(old)
+    assert new[C.CONF_INTERVAL_STARTS[2]] == "time.pool_filtrationsintervall_3_start"
+    assert new[C.CONF_INTERVAL_ENDS[2]] == "time.pool_filtrationsintervall_3_ende"
