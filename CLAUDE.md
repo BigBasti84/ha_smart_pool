@@ -12,7 +12,7 @@ Distributed through HACS. Integration code lives in `custom_components/smart_poo
 ## CI
 
 - `.github/workflows/validate.yml` — HACS validation + hassfest on push to `main`, PRs, and weekly.
-- `.github/workflows/release.yml` — creates a GitHub release when a `v*` tag is pushed. Fails if the tag does not match `manifest.json` `version`. A tag with a hyphen (e.g. `v1.2.0-beta.1`) becomes a pre-release.
+- `.github/workflows/release.yml` — on a pushed `v*` tag, runs hassfest and HACS validation first and creates the GitHub release only if both pass. Fails if the tag does not match `manifest.json` `version`. A tag with a hyphen (e.g. `v1.2.0-beta.1`) becomes a pre-release.
 
 ## Release procedure
 
