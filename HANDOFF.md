@@ -19,7 +19,8 @@ Process:
    (one numbered entry: date, what, why, acceptance criteria). If the change
    is for a dashboard, add a "Dashboard:" line with the dashboard (url_path),
    the view, and the card to add or change (card type, entities, position).
-2. The scheduled Claude Code task (every 30 min) picks up open requests.
+2. A file trigger on the Mac starts Claude Code about one minute after this
+   file changes (plus an hourly check) and picks up open requests.
 3. Claude Code implements, releases (CLAUDE.md procedure, CHANGELOG with
    "Dashboard notes"), updates "Last release", and moves the request to
    "Done" with the version.
