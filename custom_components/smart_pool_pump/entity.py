@@ -7,7 +7,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
-from .const import DEVICE_NAME, DOMAIN
+from .const import DEVICE_NAME, DOMAIN, ENTITY_IDS
 from .controller import SmartPoolController
 
 
@@ -21,6 +21,9 @@ class SmartPoolEntity(Entity):
         self.controller = controller
         self._attr_unique_id = unique_id
         self._attr_name = name
+        # Documented entity ID, independent of the device name (only used when the
+        # entity is not in the registry yet; existing entries keep their ID).
+        self.entity_id = ENTITY_IDS[unique_id]
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, controller.entry.entry_id)},
             name=DEVICE_NAME,

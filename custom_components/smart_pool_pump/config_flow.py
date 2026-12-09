@@ -51,6 +51,7 @@ from .const import (
     CONF_VERIFY_TIMEOUT_MIN,
     CONF_WINTER_NIGHT_START,
     CONF_WINTER_RUNTIME_MIN,
+    CONFIG_MINOR_VERSION,
     CONFIG_VERSION,
     DEFAULTS,
     DOMAIN,
@@ -159,6 +160,7 @@ def _clean(step: str, user_input: dict[str, Any]) -> dict[str, Any]:
 
 class SmartPoolConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = CONFIG_VERSION
+    MINOR_VERSION = CONFIG_MINOR_VERSION
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}

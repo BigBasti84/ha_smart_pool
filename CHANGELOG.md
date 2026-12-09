@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.1] - 2026-12-09 – Documented entity IDs
+
+### Fixed
+- The entities new in 1.0.0 got a device-name prefix (`sensor.pool_smart_pool_status` …) instead of the documented IDs. Every entity now sets its documented entity ID, independent of the device name.
+- One-time migration (config entry 2.1 → 2.2): the existing registry entries of the 9 new entities are renamed to the documented IDs (unique_ids unchanged; skipped with a warning if the target ID is in use; each rename is logged). Test mode and the other stored settings are not affected.
+
+### Added
+- Unit tests for the entity ID mapping and the rename (`tests/test_entity_ids.py`).
+
+### Dashboard notes
+- Renamed (1.0.0 ID → documented ID, now as listed in the 1.0.0 notes):
+  - `switch.pool_smart_pool_test_mode` → `switch.smart_pool_test_mode`
+  - `switch.pool_smart_pool_detailed_log` → `switch.smart_pool_detailed_log`
+  - `sensor.pool_smart_pool_status` → `sensor.smart_pool_status` (logbook entries attach to it)
+  - `sensor.pool_smart_pool_decision_log` → `sensor.smart_pool_decision_log`
+  - `sensor.pool_smart_pool_unavailability` → `sensor.smart_pool_unavailability`
+  - `binary_sensor.pool_smart_pool_manual_hold` → `binary_sensor.smart_pool_manual_hold`
+  - `sensor.pool_smart_pool_manual_hold_until` → `sensor.smart_pool_manual_hold_until`
+  - `button.pool_smart_pool_cancel_manual_hold` → `button.smart_pool_cancel_manual_hold`
+  - `binary_sensor.pool_smart_pool_pump_verified_running` → `binary_sensor.smart_pool_pump_verified_running`
+- Dashboards that already use the `pool_smart_pool_*` IDs must switch to the documented IDs.
+- Kept entities (`select.smart_pool_season_mode`, `select.smart_pool_summer_heating`, `sensor.smart_pool_actual_runtime`, `sensor.smart_pool_backwash_reminder`, `button.smart_pool_backwash_done`) are unchanged. No state or attribute changes.
+
 ## [1.0.0] - 2026-12-09 – Rewrite for Vistapool
 
 Breaking: entities removed, config entry migrated to version 2.

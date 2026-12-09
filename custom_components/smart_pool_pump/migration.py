@@ -1,8 +1,8 @@
-"""Config entry migration v1 (0.x) -> v2 (1.0.0). No Home Assistant imports."""
+"""Config entry migrations (v1 0.x -> v2 1.0.0, v2.1 -> v2.2 entity IDs). No Home Assistant imports."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from .const import (
     CONF_BACKWASH_INTERVAL_SUMMER_DAYS,
@@ -27,6 +27,8 @@ from .const import (
     CONF_SUMMER_MIN_RUNTIME_MIN,
     CONF_WINTER_RUNTIME_MIN,
     DEFAULTS,
+    ENTITY_IDS,
+    RENAMED_IN_1_0_1,
 )
 
 # v1 (0.x, Bestway-era code) -> v2 (1.0.0) key mapping for values that keep their meaning.
@@ -83,3 +85,26 @@ def migrate_v1_data(old: dict[str, Any]) -> dict[str, Any]:
     # The v1 "pump speed select" pointed at a timer-interval speed; 1.0.0 uses the
     # manual speed select (default select.pool_pumpendrehzahl) - not migrated.
     return new
+
+
+def entity_id_renames(
+    current: dict[str, str], is_taken: Callable[[str], bool]
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Plan the one-time rename of the 1.0.0 entities to their documented IDs.
+
+    `current` maps unique_id -> current entity_id (registry entries of this config entry).
+    `is_taken(entity_id)` says whether an entity ID is used by another entity.
+    Returns (renames, skipped) as lists of (old_entity_id, new_entity_id).
+    """
+    renames: list[tuple[str, str]] = []
+    skipped: list[tuple[str, str]] = []
+    for uid in RENAMED_IN_1_0_1:
+        old = current.get(uid)
+        new = ENTITY_IDS[uid]
+        if old is None or old == new:
+            continue
+        if old.split(".", 1)[0] != new.split(".", 1)[0] or is_taken(new):
+            skipped.append((old, new))
+        else:
+            renames.append((old, new))
+    return renames, skipped

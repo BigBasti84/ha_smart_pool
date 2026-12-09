@@ -8,9 +8,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .const import CONFIG_VERSION, CURRENT_ENTITIES, DOMAIN, PLATFORMS
+from .const import CONFIG_MINOR_VERSION, CONFIG_VERSION, CURRENT_ENTITIES, DOMAIN, PLATFORMS
 from .controller import SmartPoolController
-from .migration import migrate_v1_data
+from .migration import entity_id_renames, migrate_v1_data
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -20,9 +20,34 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
     if entry.version == 1:
         data = migrate_v1_data({**entry.data, **entry.options})
-        hass.config_entries.async_update_entry(entry, data=data, options={}, version=CONFIG_VERSION)
+        hass.config_entries.async_update_entry(entry, data=data, options={}, version=CONFIG_VERSION, minor_version=1)
         _LOGGER.info("Smart Pool: migrated config entry to version %s (Vistapool rewrite)", CONFIG_VERSION)
+    if entry.version == CONFIG_VERSION and entry.minor_version < CONFIG_MINOR_VERSION:
+        _rename_entities_1_0_1(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=CONFIG_MINOR_VERSION)
     return True
+
+
+def _rename_entities_1_0_1(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Once: rename the 1.0.0 entities (device-name prefix) to the documented IDs.
+
+    unique_ids stay the same; stored settings (test mode, ...) are keyed by the
+    config entry, not the entity ID, so they are not affected.
+    """
+    registry = er.async_get(hass)
+    current = {
+        ent.unique_id: ent.entity_id for ent in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+
+    def _is_taken(entity_id: str) -> bool:
+        return registry.async_get(entity_id) is not None or hass.states.get(entity_id) is not None
+
+    renames, skipped = entity_id_renames(current, _is_taken)
+    for old, new in renames:
+        registry.async_update_entity(old, new_entity_id=new)
+        _LOGGER.info("Smart Pool: renamed entity %s -> %s", old, new)
+    for old, new in skipped:
+        _LOGGER.warning("Smart Pool: not renaming %s -> %s: target entity ID is already in use", old, new)
 
 
 def _remove_old_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:

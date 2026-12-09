@@ -6,6 +6,8 @@ DOMAIN = "smart_pool_pump"
 PLATFORMS = ["sensor", "binary_sensor", "select", "button", "switch"]
 
 CONFIG_VERSION = 2
+# Minor 2 (1.0.1): one-time rename of the 1.0.0 entity IDs to the documented ones.
+CONFIG_MINOR_VERSION = 2
 
 DEVICE_NAME = "Smart Pool"
 
@@ -168,3 +170,36 @@ CURRENT_ENTITIES = {
     ("switch", UID_TEST_MODE),
     ("switch", UID_DETAILED_LOG),
 }
+
+# Documented entity ID per unique_id. Set explicitly on the entities so the IDs do not
+# depend on the device name (1.0.0 derived them from it, e.g. `sensor.pool_smart_pool_status`).
+# Existing registry entries keep their entity ID; see RENAMED_IN_1_0_1 for the migration.
+ENTITY_IDS = {
+    UID_SEASON: "select.smart_pool_season_mode",
+    UID_HEATING: "select.smart_pool_summer_heating",
+    UID_ACTUAL_RUNTIME: "sensor.smart_pool_actual_runtime",
+    UID_BACKWASH: "sensor.smart_pool_backwash_reminder",
+    UID_BACKWASH_DONE: "button.smart_pool_backwash_done",
+    UID_STATUS: "sensor.smart_pool_status",
+    UID_DECISION_LOG: "sensor.smart_pool_decision_log",
+    UID_UNAVAILABILITY: "sensor.smart_pool_unavailability",
+    UID_HOLD_UNTIL: "sensor.smart_pool_manual_hold_until",
+    UID_HOLD_ACTIVE: "binary_sensor.smart_pool_manual_hold",
+    UID_PUMP_VERIFIED: "binary_sensor.smart_pool_pump_verified_running",
+    UID_CANCEL_HOLD: "button.smart_pool_cancel_manual_hold",
+    UID_TEST_MODE: "switch.smart_pool_test_mode",
+    UID_DETAILED_LOG: "switch.smart_pool_detailed_log",
+}
+
+# Entities new in 1.0.0 whose registry entries are renamed once to ENTITY_IDS (config entry 2.1 -> 2.2).
+RENAMED_IN_1_0_1 = (
+    UID_TEST_MODE,
+    UID_DETAILED_LOG,
+    UID_STATUS,
+    UID_DECISION_LOG,
+    UID_UNAVAILABILITY,
+    UID_HOLD_ACTIVE,
+    UID_HOLD_UNTIL,
+    UID_CANCEL_HOLD,
+    UID_PUMP_VERIFIED,
+)

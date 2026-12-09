@@ -158,3 +158,8 @@ Runtime settings (stored, not options): season, summer heating on/off, **test mo
 - **Dropped:** `backwash_sensor_entity`, `summer_day_start/end_hour`, `volume_hysteresis_m3`, cover/bather factors, flow factors, `winter_filtration_speed_level`, `summer_heat_hysteresis_c`, the mode/speed option strings, `test_mode` (now a switch, ON after the migration).
 - **Stored data:** the old store `smart_pool_pump_<entry>_runtime` is read once: `last_backwash_date`, and the runtime if it is from today.
 - **Entity registry:** at setup, every registry entry of this config entry that 1.0 does not create is removed (see the CHANGELOG Dashboard notes).
+
+## Entity IDs and migration 2.1 → 2.2 (1.0.1)
+
+- Every entity sets its documented entity ID (`const.ENTITY_IDS`, keyed by unique_id), so new installs do not depend on the device name. Existing registry entries keep their entity ID.
+- Config entry minor version 2 (`async_migrate_entry` → `migration.entity_id_renames`, unit test `tests/test_entity_ids.py`): runs once and renames the 9 entities new in 1.0.0 from their device-name-prefixed IDs (e.g. `sensor.pool_smart_pool_status`) to the documented IDs. unique_ids stay; a rename is skipped (warning in the log) when the target ID is in use. Test mode and the other settings live in the integration's store (keyed by the config entry), so they are not affected.
