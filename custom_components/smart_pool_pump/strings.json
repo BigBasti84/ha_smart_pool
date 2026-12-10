@@ -89,7 +89,7 @@
           "pump_verify_seconds": "Time to reach the min. power"
         },
         "data_description": {
-          "winter_runtime_minutes": "At night only. The refill windows apply in summer only.",
+          "winter_runtime_minutes": "At night only, split at midnight (the pool does not accept intervals crossing midnight, e.g. 22:00–23:59 + 00:00–02:00). The refill windows apply in summer only.",
           "frost_temp_c": "manual + slow + on, continuously.",
           "extreme_frost_temp_c": "manual + medium + on."
         }
@@ -206,7 +206,7 @@
           "pump_verify_seconds": "Time to reach the min. power"
         },
         "data_description": {
-          "winter_runtime_minutes": "At night only. The refill windows apply in summer only.",
+          "winter_runtime_minutes": "At night only, split at midnight (the pool does not accept intervals crossing midnight, e.g. 22:00–23:59 + 00:00–02:00). The refill windows apply in summer only.",
           "frost_temp_c": "manual + slow + on, continuously.",
           "extreme_frost_temp_c": "manual + medium + on."
         }

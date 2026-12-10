@@ -46,24 +46,52 @@ If no source is valid, the integration treats it as frost and sends a high-prior
   The result is limited to min/max runtime. Without a trusted water temperature, the factor is 1.
 - **Water temperature** is trusted only after the pump has been running for `pool_temp_settle_minutes`. The last trusted value is persisted, so there is no priming run after a restart.
 - **Schedule (pool's own, mode `auto`)**: the run starts at refill window 1 and continues past it. If it reaches refill window 2, the two merge. Refill window 2 is always included.
-  The total (union) is the target runtime. Unused intervals are 00:00–00:00. All interval speeds are `medium`.
+  The total (union) is the target runtime. A block that would cross midnight is split at midnight (see "Pool interval rules").
+  Unused intervals are written as 1-minute fillers. All interval speeds are `medium`.
 - **PV heating**: when the solar excess entity is on (and `select.smart_pool_summer_heating` = on), the mode is `heat`; otherwise `auto`.
   A minimum on/off time (15 min) prevents flapping. `number.pool_heizung_mindesttemperatur` is set to the heating target only when it differs. Heating runtime counts as filtration runtime.
 - **Max runtime** reached (runtime today ≥ max): `manual` + switch off for the rest of the day. At midnight the runtime resets and the mode returns to `auto`.
 
 ## Winter
 
-- Only a night block of the winter runtime (240 min) starting at 22:00 (it may cross midnight). Mode `auto`, interval speeds `slow`.
-- **No refill windows in winter** (since v1.0.4): the refill windows are only needed in summer. The unused intervals are 00:00–00:00, so up to two intervals stay free (for example to split the night block at midnight if the pool rejects a block that crosses midnight; not done automatically).
+- Only a night block of the winter runtime (240 min) starting at 22:00. Mode `auto`, interval speeds `slow`.
+  Since v1.0.5 it is split at midnight: 22:00–23:59 + 00:00–02:00 (239 min; the minute 23:59–24:00 cannot be
+  written). The third interval is unused (1-minute filler 02:00–02:01).
+- **No refill windows in winter** (since v1.0.4): the refill windows are only needed in summer.
 - Frost protection is unchanged (see above).
+
+## Pool interval rules (1.0.5)
+
+Live result of the first v1.0.4 write (2026-12-10 00:00): the Vistapool controller
+
+- does **not accept intervals that cross midnight**: after writing 22:00–02:00 the end time read `unknown`;
+- does **not accept zero-length intervals** (start = end, the old "unused" 00:00–00:00): reverted after about 30–35 s.
+
+The Vistapool integration (HA core, `aioaquarite`) has no enable/disable flag per interval: an interval is only
+`filtration.intervalN.from/to` in seconds after midnight. So:
+
+1. **No interval crosses midnight.** A planned block crossing midnight is split into …–23:59 and 00:00–… (the latest
+   end the time entity can write is 23:59; 24:00 does not exist). If a season's plan then needs more than 3 intervals,
+   the smallest gap between two blocks is closed (runtime is never lost); the split and every closed gap are named in
+   the status `reason`.
+2. **Unused interval = 1-minute filler** at slot speed (summer `medium`, winter `slow`), placed directly after the end of
+   a used interval (else directly before a start), never crossing midnight and never overlapping. It adds no extra
+   pump start, only 1 minute of runtime. Without any used interval the fillers are 00:00–00:01, 00:01–00:02, …
+3. **Reading the pool:** an interval of exactly 1 minute or of zero length counts as **unused** (runtime, overlap check,
+   status attributes `active_schedule`/`planned_schedule` show `unused`). An interval crossing midnight is reported
+   as a schedule problem ("interval N crosses midnight").
+4. **Slot order:** the intervals are assigned to the slots so that the fewest times change and a safe write order exists.
 
 ## When the schedule is rewritten
 
 Only when one of these is true (otherwise the pool schedule is left alone):
 
 1. The season was changed with the select (a state change: always, immediately).
-2. The schedule on the pool is invalid: overlapping intervals or an unknown time. This also covers intervals set by hand.
+2. The schedule on the pool is invalid: overlapping intervals, an unknown time or an interval crossing midnight. This also covers intervals set by hand.
    The problems are logged and shown as the status attribute `schedule_problems`. The schedule is rewritten only while the integration is in control, not during a manual hold.
+   **Repair (1.0.5):** an invalid schedule is rewritten even if today's schedule verification already failed, but at most
+   **one repair attempt per day** (`schedule_repair` entry in the decision log). If that repair fails too, no further
+   schedule write that day (no loop). An `unknown` interval time is overwritten (it is not treated as unavailable).
 3. A used interval has the wrong speed for the season (for example the winter schedule is still active in summer).
 4. Summer only: a refill window is not covered by the schedule (for example after the windows were changed in the options).
 5. The total runtime differs by more than the threshold (60 min). This rewrite happens at most once per day.
@@ -73,8 +101,8 @@ A rewrite writes only the values that differ, as one batch, and then verifies it
 **Write order (1.0.3).** The Vistapool controller checks every single time write against the schedule it has at
 that moment and rejects a write that would make intervals overlap; a rejected write shows the new value in HA for
 about 30 s and then the old value comes back. So the times are not written slot by slot: `logic.plan_schedule_writes`
-finds the shortest order of single writes in which no intermediate schedule overlaps (an interval may be collapsed
-to zero length on the way, e.g. `1_end=18:00` first). Intervals may cross midnight (user decision, e.g. 22:00–02:00).
+finds the shortest order of single writes in which no intermediate schedule gets a problem it did not have before:
+no new overlap, no interval crossing midnight and (since 1.0.5) no zero-length interval on the way.
 The speeds are written after the times, with a 2 s pause between schedule writes.
 If verification of a schedule fails (after one re-apply), the schedule is not rewritten again that day, except on a
 season/state change (no write loop).

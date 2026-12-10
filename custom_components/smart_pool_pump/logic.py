@@ -5,8 +5,16 @@ be unit tested without HA. The controller (controller.py) collects the inputs,
 calls `decide()`, and writes the result to the Vistapool entities.
 
 Priorities: frost protection > manual hold > season logic (summer/winter).
-Times are minutes after midnight (0..1439). An interval is (start, end); it may
-cross midnight (end < start). start == end means "unused" (0 minutes).
+Times are minutes after midnight (0..1439). An interval is (start, end).
+
+Vistapool controller rules (live result 2026-12-10, v1.0.4):
+- it does not accept intervals that cross midnight (22:00–02:00 → end `unknown`),
+  so a block crossing midnight is split into two intervals (…–23:59 + 00:00–…);
+- it does not accept zero-length intervals (start = end, reverted after ~30 s) and
+  has no enable flag per interval, so an unused interval is written as a 1-minute
+  "filler" directly after (or before) a used interval (no extra pump start).
+Internally an unused interval is UNUSED = (0, 0); a 1-minute or zero-length
+interval read from the pool counts as unused (`normalize_active`).
 """
 
 from __future__ import annotations
@@ -42,6 +50,8 @@ FROST_EXTREME = "extreme"
 
 Interval = Tuple[int, int]
 UNUSED: Interval = (0, 0)
+LAST_MINUTE = DAY - 1  # 23:59, latest interval end the pool accepts (24:00 is not representable)
+FILLER_LEN = 1  # minutes of the interval that stands for "unused" on the pool
 
 
 # ---------------------------------------------------------------------------
@@ -108,34 +118,136 @@ def total_minutes(intervals: Sequence[Optional[Interval]]) -> int:
     return len(minutes)
 
 
-def merge_blocks(blocks: Sequence[Interval], slots: int = 3) -> List[Interval]:
-    """Merge overlapping/adjacent blocks (midnight-aware) into `slots` intervals.
+def merge_blocks_info(blocks: Sequence[Interval], slots: int = 3) -> Tuple[List[Interval], List[str]]:
+    """Merge blocks into `slots` intervals that never cross midnight.
 
-    Unused slots are filled with (0, 0). If more than `slots` blocks remain after
-    merging, the shortest gaps are closed until they fit (never loses runtime).
+    A block crossing midnight is split at midnight (…–23:59 + 00:00–…). Overlapping
+    or touching blocks are merged. If more than `slots` blocks remain, the smallest
+    gap between two blocks of the same day is closed (never loses runtime) and
+    noted. Unused slots are UNUSED. Returns (intervals, notes).
     """
+    notes: List[str] = []
     segs = sorted(s for b in blocks for s in _segments(b))
+    if any(len(_segments(b)) > 1 for b in blocks):
+        notes.append("block crossing midnight split at 00:00")
     merged: List[List[int]] = []
     for a, b in segs:
         if merged and a <= merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], b)
         else:
             merged.append([a, b])
-    if merged and merged[0][0] == 0 and merged[-1][1] == DAY and len(merged) > 1:
-        # Join the block that ends at midnight with the one that starts at midnight.
-        first = merged.pop(0)
-        merged[-1][1] = first[1]  # wraps: end < start
-    if len(merged) == 1 and merged[0] == [0, DAY]:
-        return [(0, DAY - 1)] + [UNUSED] * (slots - 1)  # 23:59 h; full day is not representable
     while len(merged) > slots:
-        # close the smallest gap between consecutive blocks
-        gaps = [((merged[i + 1][0] - merged[i][1]) % DAY, i) for i in range(len(merged) - 1)]
-        _, i = min(gaps)
+        gaps = [(merged[i + 1][0] - merged[i][1], i) for i in range(len(merged) - 1)]
+        gap, i = min(gaps)
+        notes.append(f"gap {fmt_time(merged[i][1])[:5]}–{fmt_time(merged[i + 1][0])[:5]} ({gap} min) "
+                     f"closed to fit {slots} intervals")
         merged[i][1] = merged[i + 1][1]
         merged.pop(i + 1)
-    result = [(a % DAY, b % DAY) for a, b in merged]
+    result: List[Interval] = []
+    for a, b in merged:
+        b = min(b, LAST_MINUTE)  # 24:00 is not representable → 23:59
+        if b - a > 0:
+            result.append((a, b))
     result.sort(key=lambda iv: iv[0])
-    return result + [UNUSED] * (slots - len(result))
+    return result + [UNUSED] * (slots - len(result)), notes
+
+
+def merge_blocks(blocks: Sequence[Interval], slots: int = 3) -> List[Interval]:
+    """Intervals of `merge_blocks_info` without the notes."""
+    return merge_blocks_info(blocks, slots)[0]
+
+
+def is_filler(interval: Optional[Interval]) -> bool:
+    """A 1-minute interval within one day = the pool's representation of "unused"."""
+    return interval is not None and interval[1] - interval[0] == FILLER_LEN
+
+
+def normalize_active(intervals: Sequence[Optional[Interval]]) -> List[Optional[Interval]]:
+    """Schedule read from the pool → zero-length and 1-minute filler intervals become UNUSED."""
+    out: List[Optional[Interval]] = []
+    for iv in intervals:
+        if iv is not None and (length(iv) == 0 or is_filler(iv)):
+            out.append(UNUSED)
+        else:
+            out.append(iv)
+    return out
+
+
+def fill_unused(schedule: Sequence[Interval]) -> List[Interval]:
+    """Replace UNUSED slots by 1-minute fillers the pool accepts.
+
+    A filler is placed directly after the end of a used interval (or filler), else
+    directly before a start, never crossing midnight and never overlapping, so the
+    pump does not get an extra start. Without any used interval the fillers form a
+    chain from 00:00. If the used intervals leave no free minute (whole day), the
+    longest interval gives up its last minute.
+    """
+    out: List[Interval] = list(schedule)
+    for idx, iv in enumerate(out):
+        if length(iv):
+            continue
+        others = [x for j, x in enumerate(out) if j != idx and length(x)]
+        taken = set()
+        for x in others:
+            for a, b in _segments(x):
+                taken.update(range(a, b))
+        anchors = sorted(others, key=lambda x: x[0])
+        cand: Optional[Interval] = None
+        for _s, e in anchors:  # after an end
+            if e + FILLER_LEN <= LAST_MINUTE and e not in taken:
+                cand = (e, e + FILLER_LEN)
+                break
+        if cand is None:
+            for s0, _e in anchors:  # before a start
+                if s0 - FILLER_LEN >= 0 and (s0 - FILLER_LEN) not in taken:
+                    cand = (s0 - FILLER_LEN, s0)
+                    break
+        if cand is None and not anchors:
+            cand = (0, FILLER_LEN)
+        if cand is None:
+            j = max((j for j, x in enumerate(out) if j != idx and length(x) > FILLER_LEN),
+                    key=lambda j: length(out[j]))
+            a, b = out[j]
+            out[j] = (a, b - FILLER_LEN)
+            cand = (b - FILLER_LEN, b)
+        out[idx] = cand
+    return out
+
+
+def assign_slots(
+    desired: Sequence[Interval],
+    current_raw: Sequence[Tuple[Optional[int], Optional[int]]],
+) -> List[Interval]:
+    """Order the desired intervals over the pool slots with the fewest writes.
+
+    Tries every slot order (3! = 6), fewest changed fields first, and returns the
+    first one for which a safe write order exists (`plan_schedule_writes`).
+    Falls back to the order with the fewest changed fields.
+    """
+    from itertools import permutations
+
+    current = [(a, b) if a is not None and b is not None else None for a, b in current_raw]
+
+    def changes(order: Sequence[Interval]) -> int:
+        n = 0
+        for i, iv in enumerate(order):
+            cur = current_raw[i] if i < len(current_raw) else (None, None)
+            n += (cur[0] != iv[0]) + (cur[1] != iv[1])
+        return n
+
+    orders = sorted(dict.fromkeys(permutations(desired)), key=changes)  # stable: keeps first-best
+    for order in orders:
+        if plan_schedule_writes(current, list(order), current_raw) is not None:
+            return list(order)
+    return list(orders[0]) if orders else list(desired)
+
+
+def schedule_for_pool(
+    planned: Sequence[Interval],
+    current_raw: Sequence[Tuple[Optional[int], Optional[int]]],
+) -> List[Interval]:
+    """Planned schedule → values to write: fillers for unused slots, best slot order."""
+    return assign_slots(fill_unused(planned), current_raw)
 
 
 def validate_schedule(intervals: Sequence[Optional[Interval]]) -> List[str]:
@@ -147,6 +259,8 @@ def validate_schedule(intervals: Sequence[Optional[Interval]]) -> List[str]:
             problems.append(f"interval {idx} has an unknown/invalid time")
             continue
         if length(iv):
+            if iv[1] < iv[0]:
+                problems.append(f"interval {idx} crosses midnight")
             used.append((idx, iv))
     for i in range(len(used)):
         for j in range(i + 1, len(used)):
@@ -170,10 +284,10 @@ def plan_schedule_writes(
     and then every later write is rejected too.
 
     Returns the shortest list of (slot index, "start"|"end", minutes) writes from
-    `current` to `desired` where every intermediate schedule has no more problems
-    (overlaps / unknown times) than the one before it. Intermediate values may
-    collapse an interval to zero length (start = end, "unused"). Returns None if
-    no such order exists (the caller then writes in plain order).
+    `current` to `desired` where no intermediate schedule has a problem the one
+    before it did not have (overlap, unknown time, interval crossing midnight,
+    zero-length interval – the controller rejects all of them; since v1.0.5).
+    Returns None if no such order exists (the caller then writes in plain order).
     `current_raw` gives the single fields when one of them is unknown (None).
     """
     n = len(desired)
@@ -190,23 +304,27 @@ def plan_schedule_writes(
     if start_state == goal:
         return []
 
-    # Candidate values per field: current, target, and the values of the partner
-    # field (current and target) so an interval can be collapsed to zero length.
+    # Candidate values per field: its target, every other target value (an interval
+    # may pass through another one's free position on the way), and the current
+    # values of the field and its partner.
     cands: List[List[int]] = []
     for f in range(2 * n):
         partner = f + 1 if f % 2 == 0 else f - 1
-        vals = [goal[f], goal[partner]]
+        vals = [goal[f], goal[partner]] + [g for g in goal]
         for v in (start_state[f], start_state[partner]):
             if v is not None:
                 vals.append(v)
         cands.append(list(dict.fromkeys(vals)))
 
-    def problems(state: Tuple[Optional[int], ...]) -> int:
+    def problems(state: Tuple[Optional[int], ...]) -> frozenset:
         ivs: List[Optional[Interval]] = []
+        found: List[str] = []
         for i in range(n):
             a, b = state[2 * i], state[2 * i + 1]
             ivs.append(None if a is None or b is None else (a, b))
-        return len(validate_schedule(ivs))
+            if a is not None and a == b:
+                found.append(f"interval {i + 1} has zero length")
+        return frozenset(validate_schedule(ivs) + found)
 
     from collections import deque
 
@@ -220,7 +338,7 @@ def plan_schedule_writes(
                 if state[f] == v:
                     continue
                 nxt = state[:f] + (v,) + state[f + 1:]
-                if nxt in prev or problems(nxt) > p_now:
+                if nxt in prev or not problems(nxt) <= p_now:
                     continue
                 prev[nxt] = (state, f, v)
                 if nxt == goal:
@@ -316,6 +434,7 @@ class Decision:
     schedule_speed: Optional[str] = None
     schedule_reason: str = ""
     schedule_by_threshold: bool = False
+    schedule_repair: bool = False  # rewrite because the pool's schedule is invalid
     heat_target: Optional[float] = None
     frost_level: str = FROST_NONE
     heat_active: bool = False
@@ -366,7 +485,7 @@ def _refill_windows(cfg: LogicConfig) -> List[Interval]:
     return sorted((w for w in cfg.refill_windows if length(w) > 0), key=lambda w: w[0])
 
 
-def build_summer_schedule(cfg: LogicConfig, target: int) -> List[Interval]:
+def build_summer_schedule(cfg: LogicConfig, target: int, notes: Optional[List[str]] = None) -> List[Interval]:
     """Refill windows + remaining runtime directly after them in the daytime.
 
     The run starts at the first refill window and continues past it; if it
@@ -375,7 +494,7 @@ def build_summer_schedule(cfg: LogicConfig, target: int) -> List[Interval]:
     windows = _refill_windows(cfg)
     if not windows:
         start = 9 * 60
-        return merge_blocks([(start, (start + min(target, DAY - 1)) % DAY)])
+        return _merge_noted([(start, (start + min(target, DAY - 1)) % DAY)], notes)
     first = windows[0]
     others = windows[1:]
     others_len = sum(length(w) for w in others)
@@ -388,14 +507,24 @@ def build_summer_schedule(cfg: LogicConfig, target: int) -> List[Interval]:
             break
         run = min(DAY - 1, run + missing)
         blocks[0] = (first[0], (first[0] + run) % DAY)
-    return merge_blocks(blocks)
+    return _merge_noted(blocks, notes)
 
 
-def build_winter_schedule(cfg: LogicConfig) -> List[Interval]:
-    """Night block of the winter runtime only (refill windows are summer-only)."""
+def build_winter_schedule(cfg: LogicConfig, notes: Optional[List[str]] = None) -> List[Interval]:
+    """Night block of the winter runtime only (refill windows are summer-only).
+
+    A night block crossing midnight is split (default 22:00–23:59 + 00:00–02:00).
+    """
     night = max(0, min(DAY - 1, int(cfg.winter_runtime)))
     blocks = [(cfg.winter_night_start, (cfg.winter_night_start + night) % DAY)] if night else []
-    return merge_blocks(blocks)
+    return _merge_noted(blocks, notes)
+
+
+def _merge_noted(blocks: Sequence[Interval], notes: Optional[List[str]]) -> List[Interval]:
+    merged, found = merge_blocks_info(blocks)
+    if notes is not None:
+        notes.extend(found)
+    return merged
 
 
 def schedule_rewrite_reason(
@@ -426,6 +555,27 @@ def schedule_rewrite_reason(
     return "", False, problems
 
 
+def schedule_write_allowed(
+    today: str,
+    failed_day: Optional[str],
+    repair_day: Optional[str],
+    force: bool,
+    repair: bool,
+) -> Tuple[bool, bool]:
+    """May a schedule be written now? Returns (allowed, repair_override).
+
+    After a failed schedule verification no schedule is written again that day
+    (no loop), except on a season/state change (`force`) or – once per day – to
+    repair an invalid schedule on the pool (`repair`, since 1.0.5). A repair
+    write sets repair_day = today, so a failed repair is not retried that day.
+    """
+    if failed_day != today or force:
+        return True, False
+    if repair and repair_day != today:
+        return True, True
+    return False, False
+
+
 def next_heat_state(inputs: LogicInputs, cfg: LogicConfig, allowed: bool) -> Tuple[bool, Optional[datetime]]:
     """PV heating with a minimum on/off time against flapping."""
     want = bool(allowed and inputs.pv_active and inputs.heating_enabled)
@@ -446,7 +596,9 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
     level = frost_level(inputs.outdoor_temp, inputs.prev_frost_level, cfg)
     minute = inputs.now.hour * 60 + inputs.now.minute
     target = summer_target_runtime(cfg, inputs.water_temp) if summer else int(cfg.winter_runtime)
-    planned = build_summer_schedule(cfg, target) if summer else build_winter_schedule(cfg)
+    plan_notes: List[str] = []
+    planned = build_summer_schedule(cfg, target, plan_notes) if summer else build_winter_schedule(cfg, plan_notes)
+    plan_txt = f" ({'; '.join(plan_notes)})" if plan_notes else ""
     schedule_problems = validate_schedule(list(inputs.active_schedule))
     temp_txt = "no valid source" if inputs.outdoor_temp is None else f"{inputs.outdoor_temp:.1f} °C"
 
@@ -517,7 +669,7 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
         why = (
             f"summer: target {target} min (water {inputs.water_temp if inputs.water_temp is not None else 'unknown'} °C), "
             f"runtime today {inputs.runtime_today:.0f} min, PV {'on' if inputs.pv_active else 'off'}, "
-            f"heating {'on' if heat else 'off'}"
+            f"heating {'on' if heat else 'off'}{plan_txt}"
         )
         d = base(
             status=unavailable_status or status,
@@ -530,16 +682,18 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
         if reason:
             d.schedule, d.schedule_speed = planned, "medium"
             d.schedule_reason, d.schedule_by_threshold = reason, by_threshold
+            d.schedule_repair = bool(schedule_problems)
         return d
 
     # 3b. Winter normal
     reason, by_threshold, _ = schedule_rewrite_reason(inputs, cfg, planned, "slow")
     d = base(
         status=unavailable_status or STATUS_WINTER_NORMAL,
-        reason=f"winter: outdoor {temp_txt}, {target} min at night (no refill windows in winter)",
+        reason=f"winter: outdoor {temp_txt}, {target} min at night (no refill windows in winter){plan_txt}",
         mode="auto",
     )
     if reason:
         d.schedule, d.schedule_speed = planned, "slow"
         d.schedule_reason, d.schedule_by_threshold = reason, by_threshold
+        d.schedule_repair = bool(schedule_problems)
     return d

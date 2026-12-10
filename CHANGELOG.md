@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.5] - 2026-12-10 – Split the night block at midnight, 1-minute fillers for unused intervals
+
+### Fixed
+- Live result of the first v1.0.4 write (2026-12-10 00:00): the Vistapool controller does not accept intervals that cross midnight (22:00–02:00 left the end time `unknown`) nor zero-length intervals (00:00–00:00 was reverted after ~30 s). The pump then ran on an invalid schedule (1 = 22:00–unknown, 2 = 00:00–00:00, 3 = 00:00–11:00).
+- **No interval crosses midnight any more.** A planned block crossing midnight is split into …–23:59 and 00:00–… (winter default: 22:00–23:59 + 00:00–02:00; the same in summer). If a plan then needs more than 3 intervals, the smallest gap is closed (no runtime lost); split and closed gaps are named in the status `reason`.
+- **Unused intervals are written as a 1-minute filler** directly after the end of a used interval (e.g. 02:00–02:01 in winter), at slot speed. The Vistapool API has no enable flag per interval and rejects start = end. When reading the pool, a 1-minute or zero-length interval counts as unused (runtime, overlap check, `active_schedule`).
+- **Repair of an invalid pool schedule** (unknown time, overlap, interval crossing midnight): rewritten even if today's schedule verification already failed, max. one repair attempt per day; a failed repair is not retried that day (no loop). An `unknown` interval time is now overwritten instead of being treated as unavailable.
+- Safe write order: no intermediate state may get a new problem (overlap, crossing midnight, zero length). The intervals are assigned to the slots with the fewest changed times (live case: `1_end=23:59`, `3_start=02:00`, `2_end=02:00`, `3_end=02:01`).
+
+### Changed
+- Options help text (en + de) for the winter runtime; `docs/LOGIC.md` section "Pool interval rules".
+
+### Added
+- Unit tests: midnight split (winter default, summer block crossing midnight), filler placement and read-back, repair of the live 2026-12-10 schedule and of overlapping schedules, one repair per day / no loop, strict write order (73 tests).
+
+### Dashboard notes
+- No new, renamed or removed entities.
+- `sensor.smart_pool_status` attributes `planned_schedule` / `active_schedule` in winter now show two night intervals (`00:00-02:00`, `22:00-23:59`) and `unused`; a 1-minute filler interval on the pool (e.g. `02:00-02:01`) is shown as `unused`. `schedule_problems` may contain the new text "interval N crosses midnight". `reason` may end with "(block crossing midnight split at 00:00)".
+- `sensor.smart_pool_decision_log`: new action `schedule_repair`.
+
 ## [1.0.4] - 2026-12-09 – Refill windows only in summer
 
 ### Changed

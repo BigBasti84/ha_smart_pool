@@ -145,6 +145,7 @@ class SmartPoolController:
         self.frost_level = L.FROST_NONE
         self.last_threshold_rewrite_day: Optional[str] = None
         self.schedule_failed_day: Optional[str] = None
+        self.schedule_repair_day: Optional[str] = None
         self.stats = UnavailabilityStats()
 
         # runtime only
@@ -266,6 +267,7 @@ class SmartPoolController:
         self.frost_level = data.get("frost_level") or L.FROST_NONE
         self.last_threshold_rewrite_day = data.get("last_threshold_rewrite_day")
         self.schedule_failed_day = data.get("schedule_failed_day")
+        self.schedule_repair_day = data.get("schedule_repair_day")
         self.stats = UnavailabilityStats(events=list(data.get("unavailability_events") or []))
         self.stats.prune(dt_util.now())
 
@@ -286,6 +288,7 @@ class SmartPoolController:
             "frost_level": self.frost_level,
             "last_threshold_rewrite_day": self.last_threshold_rewrite_day,
             "schedule_failed_day": self.schedule_failed_day,
+            "schedule_repair_day": self.schedule_repair_day,
             "unavailability_events": self.stats.events,
         }
 
@@ -479,15 +482,24 @@ class SmartPoolController:
             candidates.append((ent, value, seen))
         return L.pick_outdoor_source(candidates, now, float(self.cfg[CONF_OUTDOOR_MAX_AGE_MIN]))
 
+    def _raw_schedule(self) -> list[tuple[Optional[int], Optional[int]]]:
+        """Interval times as the pool reports them (None = unknown/unavailable)."""
+        return [
+            (L.parse_hhmm(self._value(self._e(CONF_INTERVAL_STARTS[i]))),
+             L.parse_hhmm(self._value(self._e(CONF_INTERVAL_ENDS[i]))))
+            for i in range(3)
+        ]
+
     def _active_schedule(self) -> tuple[list[Optional[L.Interval]], list[Optional[str]]]:
-        schedule: list[Optional[L.Interval]] = []
-        speeds: list[Optional[str]] = []
-        for i in range(3):
-            start = L.parse_hhmm(self._value(self._e(CONF_INTERVAL_STARTS[i])))
-            end = L.parse_hhmm(self._value(self._e(CONF_INTERVAL_ENDS[i])))
-            schedule.append((start, end) if start is not None and end is not None else None)
-            speeds.append(self._value(self._e(CONF_INTERVAL_SPEEDS[i])))
-        return schedule, speeds
+        """Active schedule; 1-minute fillers and zero-length intervals count as unused."""
+        schedule = [(a, b) if a is not None and b is not None else None for a, b in self._raw_schedule()]
+        speeds = [self._value(self._e(CONF_INTERVAL_SPEEDS[i])) for i in range(3)]
+        return L.normalize_active(schedule), speeds
+
+    def _unavailable(self, entity_id: str) -> bool:
+        """True if the entity is missing or unavailable ('unknown' = available, invalid value)."""
+        st = self._state(entity_id)
+        return st is None or st.state.lower() == "unavailable"
 
     def _log(self, action: str, entity: str, value: Any, current: Any, reason: str,
              verified: Optional[bool] = None, *, always: bool = False) -> None:
@@ -677,7 +689,8 @@ class SmartPoolController:
         """
         out: list[tuple[str, str, str]] = []
         if d.schedule is not None and d.schedule_speed:
-            for i, (start, end) in enumerate(d.schedule):
+            # unused slots → 1-minute fillers, slot order with the fewest writes (1.0.5)
+            for i, (start, end) in enumerate(L.schedule_for_pool(d.schedule, self._raw_schedule())):
                 out.append((self._e(CONF_INTERVAL_STARTS[i]), "time", L.fmt_time(start)))
                 out.append((self._e(CONF_INTERVAL_ENDS[i]), "time", L.fmt_time(end)))
             for i in range(len(d.schedule)):
@@ -780,6 +793,7 @@ class SmartPoolController:
         in_flight = entities_in(self._pending)
         why = d.reason + (f"; schedule: {d.schedule_reason}" if d.schedule_reason else "")
         todo: list[tuple[str, str, str, Optional[str]]] = []
+        schedule_ents = set(self._schedule_entities)
         for entity_id, kind, value in self._desired_writes(d):
             current = self._value(entity_id)
             if current is not None and values_equal(value, current):
@@ -787,14 +801,18 @@ class SmartPoolController:
             if self.test_mode:
                 self._log("would_set", entity_id, value, current, why)
                 continue
-            if entity_id in in_flight or current is None:
-                continue  # wait for read-back / availability, no write storms
+            if entity_id in in_flight:
+                continue  # wait for read-back, no write storms
+            if current is None and not (kind == "time" and entity_id in schedule_ents
+                                        and not self._unavailable(entity_id)):
+                continue  # wait for availability; an 'unknown' interval time is overwritten (repair)
             todo.append((entity_id, kind, value, current))
 
-        schedule_ents = set(self._schedule_entities)
         sched = [w for w in todo if w[0] in schedule_ents]
         today = now.date().isoformat()
-        if sched and self.schedule_failed_day == today and not self.force_schedule:
+        allowed, repair = L.schedule_write_allowed(today, self.schedule_failed_day, self.schedule_repair_day,
+                                                   self.force_schedule, d.schedule_repair)
+        if sched and not allowed:
             # The pool rejected the schedule today even after one re-apply: no write loop.
             key = "schedule_suspended"
             if key not in self._notified:
@@ -804,8 +822,8 @@ class SmartPoolController:
                           "(or a season/state change)", always=True)
             todo = [w for w in todo if w[0] not in schedule_ents]
             sched = []
-        if sched and any(e in in_flight or self._value(e) is None for e in schedule_ents):
-            # never write part of a schedule while other parts are unknown or still verifying
+        if sched and any(e in in_flight or self._unavailable(e) for e in schedule_ents):
+            # never write part of a schedule while other parts are unavailable or still verifying
             todo = [w for w in todo if w[0] not in schedule_ents]
             sched = []
 
@@ -827,6 +845,12 @@ class SmartPoolController:
             if any(e in batch for e in schedule_ents):
                 if d.schedule_by_threshold:
                     self.last_threshold_rewrite_day = today
+                if d.schedule_repair or repair:
+                    self.schedule_repair_day = today  # max. one repair attempt per day, no loop
+                    self._log("schedule_repair", "", "", "",
+                              "pool schedule is invalid (" + "; ".join(d.schedule_problems) + ") → repair write"
+                              + (" despite today's failed verification" if repair else "")
+                              + "; no further repair today if it fails", always=True)
                 self._notified.discard("schedule_suspended")
             label = ", ".join(f"{e.split('.', 1)[1]}={v}" for e, v in batch.items())
             self._pending.append(PendingVerify(written=batch, written_at=now, label=label,

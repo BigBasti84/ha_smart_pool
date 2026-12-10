@@ -89,7 +89,7 @@
           "pump_verify_seconds": "Zeit bis zur min. Leistung"
         },
         "data_description": {
-          "winter_runtime_minutes": "Nur nachts. Die Nachfüllfenster gelten nur im Sommer.",
+          "winter_runtime_minutes": "Nur nachts, an Mitternacht geteilt (der Pool akzeptiert keine Intervalle über Mitternacht, z. B. 22:00–23:59 + 00:00–02:00). Die Nachfüllfenster gelten nur im Sommer.",
           "frost_temp_c": "manual + slow + an, dauerhaft.",
           "extreme_frost_temp_c": "manual + medium + an."
         }
@@ -206,7 +206,7 @@
           "pump_verify_seconds": "Zeit bis zur min. Leistung"
         },
         "data_description": {
-          "winter_runtime_minutes": "Nur nachts. Die Nachfüllfenster gelten nur im Sommer.",
+          "winter_runtime_minutes": "Nur nachts, an Mitternacht geteilt (der Pool akzeptiert keine Intervalle über Mitternacht, z. B. 22:00–23:59 + 00:00–02:00). Die Nachfüllfenster gelten nur im Sommer.",
           "frost_temp_c": "manual + slow + an, dauerhaft.",
           "extreme_frost_temp_c": "manual + medium + an."
         }
