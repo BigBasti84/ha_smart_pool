@@ -9,7 +9,8 @@ CONFIG_VERSION = 2
 # Minor 2 (1.0.1): one-time rename of the 1.0.0 entity IDs to the documented ones.
 # Minor 3 (1.0.2): one-time fix of interval start/end entities mapped the wrong way round.
 # Minor 4 (1.0.6): winter night start 22:00 (old default, single night block) -> 01:00 (new default).
-CONFIG_MINOR_VERSION = 4
+# Minor 5 (1.0.7): verify settle time 90 s (old default) -> 180 s (later revert decision).
+CONFIG_MINOR_VERSION = 5
 
 DEVICE_NAME = "Smart Pool"
 
@@ -67,6 +68,8 @@ CONF_VERIFY_TIMEOUT_MIN = "verify_timeout_minutes"
 CONF_REAPPLY_AFTER_S = "reapply_after_seconds"
 CONF_VERIFY_SETTLE_S = "verify_settle_seconds"
 CONF_UPDATE_INTERVAL_MIN = "update_interval_minutes"
+CONF_RETRY_DELAY_MIN = "retry_delay_minutes"
+CONF_RETRY_MAX_ATTEMPTS = "retry_max_attempts"
 CONF_BACKWASH_INTERVAL_SUMMER_DAYS = "backwash_interval_summer_days"
 CONF_BACKWASH_INTERVAL_WINTER_DAYS = "backwash_interval_winter_days"
 
@@ -118,8 +121,10 @@ DEFAULTS: dict[str, object] = {
     CONF_HOLD_DURATION_MIN: 120,
     CONF_VERIFY_TIMEOUT_MIN: 15,
     CONF_REAPPLY_AFTER_S: 120,
-    CONF_VERIFY_SETTLE_S: 90,
+    CONF_VERIFY_SETTLE_S: 180,
     CONF_UPDATE_INTERVAL_MIN: 1,
+    CONF_RETRY_DELAY_MIN: 30,
+    CONF_RETRY_MAX_ATTEMPTS: 4,
     CONF_BACKWASH_INTERVAL_SUMMER_DAYS: 10,
     CONF_BACKWASH_INTERVAL_WINTER_DAYS: 21,
 }

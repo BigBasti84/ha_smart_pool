@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.7] - 2026-12-10 – Retry instead of day-long suspension, later revert decision, no heating writes in winter
+
+### Changed
+- **Retry with backoff instead of a day-long suspension** (user request 2026-12-10): after a failed write (verification failed including its one re-apply, or a write error) the same write kind (`schedule`, `mode`, `switch`, `speed`, `heat_target`) is retried after 30 min, then 60 min, then 120 min, at most 4 attempts per day; then one notification and no further attempt until the next day. A success, a new day or a state change (season select, frost entry/exit) resets the counter. Frost protection is never delayed (mode/switch/speed in frost and the pump running check work as before). Leaving frost (mode back to `auto`) uses the same retry. Replaces the 1.0.3/1.0.5 rule "no schedule rewrite after a failed verify for the rest of the day" and "one repair per day".
+- **Revert decided later:** a value that goes back shortly after a write (stale cloud snapshot ~30–35 s after the write, real value ~70 s+) is no revert any more. A batch is verified or counted as reverted only when the settle time has passed since the write **and** its values have not changed for the settle time; nothing is re-applied while the first write may still be in flight. Default `verify_settle_seconds` raised from 90 to 180 s (config entry migration, minor version 5: a stored 90 becomes 180, other values are kept).
+- **Heating target only in summer while PV heating is active** (mode `heat`); never in winter or in `auto`. A re-apply only writes values the current decision still wants, and a season change drops the pending verifications of the old season (live 2026-12-10: the summer heating target was re-applied after the switch to winter).
+- The once-per-day markers for structure and runtime-threshold rewrites are set when the rewrite is verified, so a failed rewrite is retried by the backoff.
+- `docs/LOGIC.md`: retry rules, later revert decision, reaction times for frost entry/exit, heating target.
+
+### Fixed
+- A 1-minute filler that lies inside a used interval (live 11:40: 3 = 02:00–02:01 inside 2 = 01:00–02:30) no longer counts as "unused": it is reported as an overlap in `schedule_problems`, `schedule_matches` is false and the schedule is rewritten.
+
+### Added
+- Options (Timing step, en + de): `retry_delay_minutes` (30), `retry_max_attempts` (4).
+- `sensor.smart_pool_status` attribute `retry`: per write kind `failures`, `next_attempt`, `gave_up_today` (empty when nothing failed).
+- Decision log actions `retry_scheduled`, `retry_wait`, `retry_exhausted`, `retry_reset`, `reapply_skipped`, `verify_dropped`. `schedule_suspended` is gone.
+- Unit tests: backoff sequence 30/60/120 and give-up, reset by success/new day/state change, persistence, frost not blocked by the backoff, frost exit writes mode `auto`, stale snapshot is no revert (live timings), refused heating target is a revert after settle, flapping value fails at the timeout, no heating target in winter or without PV heating, filler inside a used interval = mismatch and repair, settle migration (96 tests).
+
+### Investigated
+- `number.pool_heizung_mindesttemperatur` (range 5–40 °C, step 1): every write of 32 °C was shown for exactly 30 s, then the pool reported 34 again (5 writes 11:33–11:37). 32 is valid for the HA entity, so the pool controller refuses it (likely its own heating minimum or heating not configured; not visible through the Vistapool entities). With 1.0.7 it is only written in summer during PV heating and gives up for the day after the retries.
+
+### Dashboard notes
+- New attribute `retry` on `sensor.smart_pool_status` (dict per write kind: `failures`, `next_attempt`, `gave_up_today`; `{}` when nothing failed).
+- Changed meaning: `sensor.smart_pool_status` attribute `schedule_problems` can now contain an overlap caused by a 1-minute filler inside a used interval, and `active_schedule` then shows that filler with its times instead of `unused`.
+- Decision log (`sensor.smart_pool_decision_log` attribute `entries`): new actions `retry_scheduled`, `retry_wait`, `retry_exhausted`, `retry_reset`, `reapply_skipped`, `verify_dropped`; `schedule_suspended` no longer appears.
+- New options `retry_delay_minutes`, `retry_max_attempts`; default `verify_settle_seconds` 180 (no entities).
+- No new, renamed or removed entities.
+
 ## [1.0.6] - 2026-12-10 – Winter schedule with two night blocks and a day block, same slot numbering for planned and active
 
 ### Changed

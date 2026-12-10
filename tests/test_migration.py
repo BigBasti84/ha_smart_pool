@@ -101,4 +101,14 @@ def test_winter_night_start_old_default_moves_to_01_00():
     for kept in ({C.CONF_WINTER_NIGHT_START: "23:00"}, {}):
         new, changed = M.migrate_winter_night_start(kept)
         assert not changed and new == kept
-    assert C.CONFIG_MINOR_VERSION == 4
+    assert C.CONFIG_MINOR_VERSION >= 4
+
+
+def test_verify_settle_old_default_moves_to_180():
+    for old in ({C.CONF_VERIFY_SETTLE_S: 90, "x": 1}, {C.CONF_VERIFY_SETTLE_S: 90.0}):
+        new, changed = M.migrate_verify_settle(old)
+        assert changed and new[C.CONF_VERIFY_SETTLE_S] == 180
+    for kept in ({C.CONF_VERIFY_SETTLE_S: 120}, {}, {C.CONF_VERIFY_SETTLE_S: None}):
+        new, changed = M.migrate_verify_settle(kept)
+        assert not changed and new == kept
+    assert C.DEFAULTS[C.CONF_VERIFY_SETTLE_S] == 180 and C.CONFIG_MINOR_VERSION == 5

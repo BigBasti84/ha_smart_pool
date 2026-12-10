@@ -128,7 +128,7 @@ def test_summer_decision_auto_with_medium_schedule():
     assert d.status == L.STATUS_SUMMER_FILTRATION
     assert d.mode == "auto" and d.switch is None
     assert d.schedule_speed == "medium" and d.schedule is not None
-    assert d.heat_target == CFG.heat_target_c
+    assert d.heat_target is None  # 1.0.7: only while PV heating is active
 
 
 def test_summer_max_runtime_switches_off():
@@ -506,21 +506,6 @@ def test_threshold_rewrite_is_not_a_repair():
     assert d.schedule is not None and not d.schedule_repair
 
 
-def test_repair_allowed_once_then_no_loop():
-    today = "2026-12-10"
-    # normal day: always allowed
-    assert L.schedule_write_allowed(today, None, None, False, False) == (True, False)
-    # today's verify failed (00:00:40 live) → no threshold rewrite …
-    assert L.schedule_write_allowed(today, today, None, False, False) == (False, False)
-    # … but one repair of the invalid schedule
-    assert L.schedule_write_allowed(today, today, None, False, True) == (True, True)
-    # the repair write sets repair_day; if it fails again (failed_day = today): no further attempt
-    assert L.schedule_write_allowed(today, today, today, False, True) == (False, False)
-    # season/state change still writes; next day everything is allowed again
-    assert L.schedule_write_allowed(today, today, today, True, True) == (True, False)
-    assert L.schedule_write_allowed("2026-12-11", today, today, False, True) == (True, False)
-
-
 # ---------------------------------------------------------------------------
 # 1.0.6: planned schedule in pool slot order (option A), new winter schedule,
 # structure-change rewrite
@@ -649,3 +634,50 @@ def test_structure_rewrite_once_per_day():
     assert L.plan_structure([(60, 150), (280, 360), (780, 840)]) != L.plan_structure(raw)
     # slot order alone is not a structure change (option A)
     assert L.plan_structure([(780, 840), (60, 150), (270, 360)]) == L.plan_structure(L.build_winter_schedule(CFG))
+
+
+# ---------------------------------------------------------------------------
+# 1.0.7: filler inside a used interval, heating target only in summer + PV heating,
+# frost exit
+# ---------------------------------------------------------------------------
+# Pool at 11:40 on 2026-12-10: 1 = 13:00-14:00, 2 = 01:00-02:30, 3 = 02:00-02:01 (filler inside 2)
+LIVE_1140_RAW = [(_hm("13:00"), _hm("14:00")), (_hm("01:00"), _hm("02:30")), (_hm("02:00"), _hm("02:01"))]
+
+
+def test_filler_inside_used_interval_is_not_unused():
+    assert L.normalize_active(LIVE_1140_RAW) == LIVE_1140_RAW
+    # a filler directly after a used interval only touches it → unused
+    assert L.normalize_active([(780, 840), (60, 150), (150, 151)]) == [(780, 840), (60, 150), L.UNUSED]
+    assert L.validate_schedule(L.normalize_active(LIVE_1140_RAW)) == ["intervals 2 and 3 overlap"]
+
+
+def test_live_1140_schedule_is_a_mismatch_and_rewritten():
+    inp = _winter_live(LIVE_1140_RAW, last_structure_rewrite_day="2026-12-10")
+    inp.now = datetime(2026, 12, 10, 12, 10)
+    d = L.decide(inp, CFG)
+    assert not d.schedule_matches
+    assert d.schedule_problems == ["intervals 2 and 3 overlap"]
+    assert d.schedule is not None and d.schedule_repair
+    assert d.schedule == [(780, 840), (60, 150), (270, 360)]  # 1 = 13:00-14:00, 2 = 01:00-02:30, 3 = 04:30-06:00
+    current = [tuple(iv) for iv in LIVE_1140_RAW]
+    steps = L.plan_schedule_writes(current, d.schedule, LIVE_1140_RAW)
+    assert steps is not None and {(s, f) for s, f, _ in steps} == {(2, "start"), (2, "end")}
+
+
+def test_heat_target_only_in_summer_while_heating():
+    winter = L.decide(inputs(season="winter", outdoor_temp=6.4), CFG)
+    assert winter.heat_target is None
+    summer_no_pv = L.decide(inputs(pv_active=False), CFG)
+    assert summer_no_pv.mode == "auto" and summer_no_pv.heat_target is None
+    summer_pv = L.decide(inputs(pv_active=True), CFG)
+    assert summer_pv.mode == "heat" and summer_pv.heat_target == CFG.heat_target_c
+    no_heating = L.decide(inputs(pv_active=True, heating_enabled=False), CFG)
+    assert no_heating.heat_target is None
+
+
+def test_frost_exit_writes_mode_auto():
+    """Frost exit: mode back to auto (a failed write is retried by the backoff, not frost-exempt)."""
+    d = L.decide(inputs(season="winter", outdoor_temp=3.0, prev_frost_level=L.FROST), CFG)
+    assert d.frost_level == L.FROST_NONE and d.mode == "auto" and d.switch is None
+    still = L.decide(inputs(season="winter", outdoor_temp=2.9, prev_frost_level=L.FROST), CFG)
+    assert still.frost_level == L.FROST and still.mode == "manual" and still.switch is True

@@ -75,9 +75,14 @@ class PendingVerify:
     """One batch of writes waiting for read-back.
 
     The state HA shows right after a write is optimistic (the Vistapool entity
-    sets it before the cloud confirms). A batch therefore counts as verified only
-    after `settle` has passed since the write and the values still match; a value
-    that matched and then changes back (the pool rejected the write) is a revert.
+    sets it before the cloud confirms), and the cloud can report a stale snapshot
+    (the old value) 30–35 s after the write before the real value arrives (~70 s+,
+    live 2026-12-10). So a verdict is made only when `settle` has passed since the
+    write AND every value involved has not changed for `settle` (since 1.0.7):
+    - "verified": all values match and are stable;
+    - "reverted": a value that matched went back and has stayed back for `settle`
+      (an early stale report that is followed by the written value is no revert);
+    - "reapply": a value that never matched, stable and wrong after `reapply_after`.
     """
 
     written: Dict[str, str]
@@ -92,10 +97,31 @@ class PendingVerify:
     seen_match: Set[str] = field(default_factory=set)
     first_written_at: Optional[datetime] = None
     verified_at: Optional[datetime] = None  # verified, still watched for a late revert
+    tags: Set[str] = field(default_factory=set)  # e.g. "structure", "threshold" (set the day markers on success)
+    last_seen: Dict[str, Optional[str]] = field(default_factory=dict)
+    changed_at: Dict[str, datetime] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.first_written_at is None:
             self.first_written_at = self.written_at
+
+    def _track(self, now: datetime, states: Dict[str, Optional[str]]) -> None:
+        """Remember when each value last changed (the optimistic written value counts as seen at the write)."""
+        for e, value in self.written.items():
+            if e not in self.last_seen:
+                self.last_seen[e] = value
+                self.changed_at[e] = self.written_at
+            cur = states.get(e)
+            before = self.last_seen[e]
+            same = (before is None and cur is None) or (
+                before is not None and cur is not None and values_equal(before, cur))
+            if not same:
+                self.last_seen[e] = cur
+                self.changed_at[e] = now
+
+    def stable(self, entities, now: datetime, settle: timedelta) -> bool:
+        """True if none of `entities` changed during the last `settle`."""
+        return all(now - self.changed_at.get(e, self.written_at) >= settle for e in entities)
 
     def update(
         self,
@@ -107,10 +133,11 @@ class PendingVerify:
     ) -> Tuple[str, List[str]]:
         """Return (action, entities).
 
-        action: "wait" (still unavailable or settling), "verified", "reverted"
-        (values matched and then changed back), "reapply" (entities to write once
-        more), "failed" (still wrong after timeout).
+        action: "wait" (still unavailable, settling or not stable yet), "verified",
+        "reverted" (values matched, went back and stayed back), "reapply" (entities
+        to write once more), "failed" (still wrong after timeout).
         """
+        self._track(now, states)
         unavailable = [e for e in self.written if states.get(e) is UNAVAILABLE]
         if unavailable:
             self.seen_unavailable = True
@@ -125,18 +152,24 @@ class PendingVerify:
             self.unavailable_since = None
         wrong = [e for e, v in self.written.items() if not values_equal(v, states.get(e))]
         self.seen_match.update(e for e in self.written if e not in wrong)
+        settled = now - self.written_at >= settle
         reverted = [e for e in wrong if e in self.seen_match]
         if reverted:
-            return "reverted", reverted
+            if settled and self.stable(reverted, now, settle):
+                return "reverted", reverted
+            if now - self.written_at >= timeout:
+                return "failed", reverted
+            return "wait", reverted  # maybe a stale cloud snapshot: decide later
         if not wrong:
-            if now - self.written_at >= settle:
+            if settled and self.stable(self.written, now, settle):
                 return "verified", []
             return "wait", []
         if self.mismatch_since is None:
             self.mismatch_since = now
         if now - self.written_at >= timeout:
             return "failed", wrong
-        if not self.reapplied and now - self.mismatch_since >= reapply_after:
+        if (not self.reapplied and now - self.mismatch_since >= reapply_after
+                and settled and self.stable(wrong, now, settle)):
             self.reapplied = True
             self.mismatch_since = None
             return "reapply", wrong
@@ -149,6 +182,8 @@ class PendingVerify:
         self.mismatch_since = None
         self.seen_match = set()
         self.verified_at = None
+        self.last_seen = {}
+        self.changed_at = {}
 
     def is_revert(self, entity_id: str, new_value: Optional[str]) -> bool:
         """True if `new_value` is the value the entity had before our write."""
@@ -220,6 +255,16 @@ class UnavailabilityStats:
         }
 
 
+FROST_EXEMPT_KEYS = ("mode", "switch", "speed")  # write kinds frost protection needs
+
+
+def write_allowed(backoff: RetryBackoff, key: str, frost: bool, now: datetime) -> bool:
+    """May a write of this kind be made now? Frost protection is never delayed by the backoff."""
+    if frost and key in FROST_EXEMPT_KEYS:
+        return True
+    return backoff.allowed(key, now)
+
+
 def entities_in(pending: List[PendingVerify]) -> Set[str]:
     """Entities still waiting for verification (verified batches that are only
     watched for a late revert do not block new writes)."""
@@ -228,3 +273,107 @@ def entities_in(pending: List[PendingVerify]) -> Set[str]:
         if p.verified_at is None:
             out.update(p.written)
     return out
+
+
+class RetryBackoff:
+    """Retry failed writes later instead of suspending them for the day (since 1.0.7).
+
+    Per write kind (key, e.g. "schedule", "mode", "switch", "speed", "heat_target"):
+    after a failed attempt (a verify that failed incl. its one re-apply, or a write
+    error) the next attempt is allowed after `first_delay`, then 2×, 4× … (defaults
+    30, 60, 120 min). At most `max_attempts` attempts per day (default 4); after the
+    last one the key gives up until the next day. A success, a new day or `reset_all`
+    (state change) clears the key. Frost protection does not ask this class.
+    """
+
+    def __init__(self, first_delay: timedelta = timedelta(minutes=30), max_attempts: int = 4,
+                 entries: Optional[Dict[str, dict]] = None) -> None:
+        self.first_delay = first_delay
+        self.max_attempts = max(1, int(max_attempts))
+        self.entries: Dict[str, dict] = {}
+        for key, ent in (entries or {}).items():
+            if isinstance(ent, dict) and ent.get("day"):
+                self.entries[key] = {
+                    "day": str(ent["day"]),
+                    "failures": int(ent.get("failures") or 0),
+                    "next_at": ent.get("next_at"),
+                }
+
+    @staticmethod
+    def _day(now: datetime) -> str:
+        return now.date().isoformat()
+
+    def _get(self, key: str, now: datetime) -> Optional[dict]:
+        ent = self.entries.get(key)
+        if ent is not None and ent["day"] != self._day(now):
+            del self.entries[key]  # new day → fresh attempts
+            return None
+        return ent
+
+    def next_at(self, key: str, now: datetime) -> Optional[datetime]:
+        ent = self._get(key, now)
+        if ent is None or not ent.get("next_at"):
+            return None
+        try:
+            parsed = datetime.fromisoformat(str(ent["next_at"]))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None and now.tzinfo is not None:
+            parsed = parsed.replace(tzinfo=now.tzinfo)
+        return parsed
+
+    def failures(self, key: str, now: datetime) -> int:
+        ent = self._get(key, now)
+        return 0 if ent is None else int(ent["failures"])
+
+    def gave_up(self, key: str, now: datetime) -> bool:
+        return self.failures(key, now) >= self.max_attempts
+
+    def allowed(self, key: str, now: datetime) -> bool:
+        ent = self._get(key, now)
+        if ent is None:
+            return True
+        if int(ent["failures"]) >= self.max_attempts:
+            return False
+        nxt = self.next_at(key, now)
+        return nxt is None or now >= nxt
+
+    def failed(self, key: str, now: datetime) -> Tuple[int, Optional[datetime]]:
+        """Record a failed attempt. Returns (failures today, next attempt time or None = gave up today)."""
+        ent = self._get(key, now)
+        if ent is None:
+            ent = {"day": self._day(now), "failures": 0, "next_at": None}
+            self.entries[key] = ent
+        ent["failures"] = int(ent["failures"]) + 1
+        if ent["failures"] >= self.max_attempts:
+            ent["next_at"] = None
+            return ent["failures"], None
+        nxt = now + self.first_delay * (2 ** (ent["failures"] - 1))
+        ent["next_at"] = nxt.isoformat()
+        return ent["failures"], nxt
+
+    def succeeded(self, key: str) -> bool:
+        """A verified write clears the key. True if there was a failure to clear."""
+        return self.entries.pop(key, None) is not None
+
+    def reset_all(self) -> List[str]:
+        """State change: every key starts again. Returns the keys that were cleared."""
+        keys = list(self.entries)
+        self.entries.clear()
+        return keys
+
+    def to_dict(self) -> Dict[str, dict]:
+        return {k: dict(v) for k, v in self.entries.items()}
+
+    def status(self, now: datetime) -> Dict[str, dict]:
+        out: Dict[str, dict] = {}
+        for key in list(self.entries):
+            ent = self._get(key, now)
+            if ent is None:
+                continue
+            out[key] = {
+                "failures": int(ent["failures"]),
+                "next_attempt": ent.get("next_at"),
+                "gave_up_today": int(ent["failures"]) >= self.max_attempts,
+            }
+        return out

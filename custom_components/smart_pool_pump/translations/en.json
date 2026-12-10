@@ -109,6 +109,8 @@
           "reapply_after_seconds": "Re-apply after",
           "verify_settle_seconds": "Verify settle time",
           "update_interval_minutes": "Evaluation interval",
+          "retry_delay_minutes": "First retry after",
+          "retry_max_attempts": "Max attempts per day",
           "backwash_interval_summer_days": "Backwash interval summer",
           "backwash_interval_winter_days": "Backwash interval winter"
         },
@@ -116,7 +118,7 @@
           "manual_hold_minutes": "A change at the pool or in the Vistapool app pauses automatic control for this long.",
           "verify_timeout_minutes": "Notify only if values are still wrong (or the pool is offline in frost) after this time.",
           "reapply_after_seconds": "Read-back still different this long after availability → write once more.",
-          "verify_settle_seconds": "A write counts as verified only after this time and if the pool still shows the written values (the state right after a write is not yet confirmed by the cloud)."
+          "verify_settle_seconds": "A write is decided (verified or reverted) only after this time and when the values have not changed for this time (the cloud can report the old value ~30 s after a write before the real one arrives)."
         }
       }
     },
@@ -233,6 +235,8 @@
           "reapply_after_seconds": "Re-apply after",
           "verify_settle_seconds": "Verify settle time",
           "update_interval_minutes": "Evaluation interval",
+          "retry_delay_minutes": "First retry after",
+          "retry_max_attempts": "Max attempts per day",
           "backwash_interval_summer_days": "Backwash interval summer",
           "backwash_interval_winter_days": "Backwash interval winter"
         },
@@ -240,7 +244,7 @@
           "manual_hold_minutes": "A change at the pool or in the Vistapool app pauses automatic control for this long.",
           "verify_timeout_minutes": "Notify only if values are still wrong (or the pool is offline in frost) after this time.",
           "reapply_after_seconds": "Read-back still different this long after availability → write once more.",
-          "verify_settle_seconds": "A write counts as verified only after this time and if the pool still shows the written values (the state right after a write is not yet confirmed by the cloud)."
+          "verify_settle_seconds": "A write is decided (verified or reverted) only after this time and when the values have not changed for this time (the cloud can report the old value ~30 s after a write before the real one arrives)."
         }
       }
     }

@@ -81,31 +81,127 @@ def test_optimistic_state_is_not_verified_before_settle():
 
 
 def test_optimistic_then_revert_sequence():
-    """Live sequence 2026-12-09: written values shown at once, old values back 30 s later."""
+    """Real revert (the pool keeps the old value): decided only when the old value is stable for settle."""
     p = T.PendingVerify(written=dict(LIVE), written_at=NOW, previous=dict(OLD))
     assert p.update(NOW, dict(LIVE), REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
     assert p.is_revert("time.i1_start", "18:00:00")
     assert not p.is_revert("time.i1_start", "09:00:00")
     assert not p.is_revert("time.other", "18:00:00")
-    act, ents = p.update(NOW + timedelta(seconds=35), dict(OLD), REAPPLY, TIMEOUT, SETTLE)
-    assert act == "reverted" and sorted(ents) == sorted(LIVE)
+    # old values back after 35 s: not a revert yet (could be a stale cloud snapshot)
+    assert p.update(NOW + timedelta(seconds=35), dict(OLD), REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
+    assert p.update(NOW + timedelta(seconds=100), dict(OLD), REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
+    act, ents = p.update(NOW + timedelta(seconds=125), dict(OLD), REAPPLY, TIMEOUT, SETTLE)
+    assert act == "reverted" and sorted(ents) == sorted(LIVE)  # stable 90 s since 35 s
     assert not p.reapplied
     # controller re-applies once and restarts the verify window
-    p.restart(NOW + timedelta(seconds=40))
+    t = NOW + timedelta(seconds=130)
+    p.restart(t)
     assert p.reapplied
-    t = NOW + timedelta(seconds=40)
     assert p.update(t, dict(LIVE), REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
-    act, _ = p.update(t + timedelta(seconds=30), dict(OLD), REAPPLY, TIMEOUT, SETTLE)
-    assert act == "reverted" and p.reapplied  # second revert → controller fails + notifies
+    assert p.update(t + timedelta(seconds=30), dict(OLD), REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
+    act, _ = p.update(t + timedelta(seconds=121), dict(OLD), REAPPLY, TIMEOUT, SETTLE)
+    assert act == "reverted" and p.reapplied  # second revert → controller fails (backoff)
     # elapsed time counts from the first write
-    assert p.elapsed_s(t + timedelta(seconds=30)) == 70
+    assert p.elapsed_s(t + timedelta(seconds=121)) == 251
 
 
 def test_revert_after_unavailable_is_detected():
     p = T.PendingVerify(written=dict(LIVE), written_at=NOW, previous=dict(OLD))
     p.update(NOW, dict(LIVE), REAPPLY, TIMEOUT, SETTLE)
     assert p.update(NOW + timedelta(seconds=10), {k: None for k in LIVE}, REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
-    assert p.update(NOW + timedelta(seconds=50), dict(OLD), REAPPLY, TIMEOUT, SETTLE)[0] == "reverted"
+    assert p.update(NOW + timedelta(seconds=50), dict(OLD), REAPPLY, TIMEOUT, SETTLE)[0] == "wait"
+    assert p.update(NOW + timedelta(seconds=141), dict(OLD), REAPPLY, TIMEOUT, SETTLE)[0] == "reverted"
+
+
+# --- 1.0.7: later revert decision, retry backoff ------------------------------
+SETTLE_180 = timedelta(seconds=180)
+W_0711 = {"time.i2_end": "02:30:00"}
+OLD_0711 = {"time.i2_end": "02:00:00"}
+
+
+def test_stale_snapshot_is_not_a_revert_live_2026_12_10():
+    """Live 11:36: written 02:30, stale 02:00 reported ~35 s later, real 02:30 ~70 s after the write."""
+    p = T.PendingVerify(written=dict(W_0711), written_at=NOW, previous=dict(OLD_0711))
+    assert p.update(NOW + timedelta(seconds=5), dict(W_0711), REAPPLY, TIMEOUT, SETTLE_180)[0] == "wait"
+    # stale snapshot: v1.0.6 decided "reverted" here and re-applied while the first write was in flight
+    assert p.update(NOW + timedelta(seconds=35), dict(OLD_0711), REAPPLY, TIMEOUT, SETTLE_180)[0] == "wait"
+    assert p.update(NOW + timedelta(seconds=60), dict(OLD_0711), REAPPLY, TIMEOUT, SETTLE_180)[0] == "wait"
+    # the real value arrives
+    assert p.update(NOW + timedelta(seconds=70), dict(W_0711), REAPPLY, TIMEOUT, SETTLE_180)[0] == "wait"
+    # settle since the write is over, but the value is stable only since 70 s
+    assert p.update(NOW + timedelta(seconds=200), dict(W_0711), REAPPLY, TIMEOUT, SETTLE_180)[0] == "wait"
+    assert p.update(NOW + timedelta(seconds=250), dict(W_0711), REAPPLY, TIMEOUT, SETTLE_180)[0] == "verified"
+    assert not p.reapplied
+
+
+def test_rejected_heat_target_is_a_revert_after_settle():
+    """Live 11:33: number 32 written, the pool shows 34 again exactly 30 s later and keeps it."""
+    p = T.PendingVerify(written={"number.heat": "32.0"}, written_at=NOW, previous={"number.heat": "34.0"})
+    assert p.update(NOW, {"number.heat": "32.0"}, REAPPLY, TIMEOUT, SETTLE_180)[0] == "wait"
+    assert p.update(NOW + timedelta(seconds=30), {"number.heat": "34.0"}, REAPPLY, TIMEOUT, SETTLE_180)[0] == "wait"
+    assert p.update(NOW + timedelta(seconds=180), {"number.heat": "34.0"}, REAPPLY, TIMEOUT, SETTLE_180)[0] == "wait"
+    assert p.update(NOW + timedelta(seconds=211), {"number.heat": "34.0"}, REAPPLY, TIMEOUT, SETTLE_180)[0] == "reverted"
+
+
+def test_flapping_value_fails_at_timeout():
+    p = T.PendingVerify(written=dict(W_0711), written_at=NOW, previous=dict(OLD_0711))
+    p.update(NOW, dict(W_0711), REAPPLY, TIMEOUT, SETTLE_180)
+    t = NOW
+    for i in range(1, 16):
+        t = NOW + timedelta(minutes=i)
+        act, _ = p.update(t, dict(OLD_0711) if i % 2 else dict(W_0711), REAPPLY, TIMEOUT, SETTLE_180)
+    assert act == "failed"
+
+
+def test_backoff_sequence_30_60_120_then_give_up():
+    b = T.RetryBackoff(timedelta(minutes=30), 4)
+    t0 = datetime(2026, 12, 10, 11, 40, tzinfo=timezone.utc)
+    assert b.allowed("schedule", t0)
+    assert b.failed("schedule", t0) == (1, t0 + timedelta(minutes=30))
+    assert not b.allowed("schedule", t0 + timedelta(minutes=29))
+    assert b.allowed("schedule", t0 + timedelta(minutes=30))
+    assert b.allowed("mode", t0)  # per write kind
+    t1 = t0 + timedelta(minutes=35)
+    assert b.failed("schedule", t1) == (2, t1 + timedelta(minutes=60))
+    t2 = t1 + timedelta(minutes=65)
+    assert b.failed("schedule", t2) == (3, t2 + timedelta(minutes=120))
+    t3 = t2 + timedelta(minutes=125)
+    assert b.allowed("schedule", t3)
+    assert b.failed("schedule", t3) == (4, None)  # 4 attempts per day used up
+    assert b.gave_up("schedule", t3) and not b.allowed("schedule", t3 + timedelta(hours=5))
+    assert b.status(t3)["schedule"]["gave_up_today"]
+
+
+def test_backoff_reset_by_success_new_day_and_state_change():
+    t0 = datetime(2026, 12, 10, 11, 40, tzinfo=timezone.utc)
+    b = T.RetryBackoff(timedelta(minutes=30), 4)
+    b.failed("schedule", t0)
+    assert b.succeeded("schedule") and b.allowed("schedule", t0) and not b.succeeded("schedule")
+    for _ in range(4):
+        b.failed("mode", t0)
+    assert not b.allowed("mode", t0)
+    assert b.allowed("mode", datetime(2026, 12, 11, 0, 0, 30, tzinfo=timezone.utc))  # new day
+    b.failed("switch", t0)
+    b.failed("heat_target", t0)
+    assert sorted(b.reset_all()) == ["heat_target", "switch"]
+    assert b.allowed("switch", t0) and b.allowed("heat_target", t0)
+    # persisted and restored
+    b.failed("schedule", t0)
+    restored = T.RetryBackoff(timedelta(minutes=30), 4, entries=b.to_dict())
+    assert not restored.allowed("schedule", t0 + timedelta(minutes=10))
+    assert restored.allowed("schedule", t0 + timedelta(minutes=30))
+
+
+def test_frost_is_never_blocked_by_the_backoff():
+    t0 = datetime(2026, 12, 10, 3, 0, tzinfo=timezone.utc)
+    b = T.RetryBackoff(timedelta(minutes=30), 4)
+    for key in ("mode", "switch", "speed", "schedule", "heat_target"):
+        for _ in range(4):
+            b.failed(key, t0)
+    for key in ("mode", "switch", "speed"):
+        assert T.write_allowed(b, key, True, t0)  # frost: written on every check
+        assert not T.write_allowed(b, key, False, t0)
+    assert not T.write_allowed(b, "schedule", True, t0)  # the schedule is not frost protection
 
 
 def test_verified_watch_does_not_block_new_writes():

@@ -28,6 +28,7 @@ from .const import (
     CONF_SOLAR_EXCESS_SENSOR,
     CONF_SUMMER_MAX_RUNTIME_MIN,
     CONF_SUMMER_MIN_RUNTIME_MIN,
+    CONF_VERIFY_SETTLE_S,
     CONF_WINTER_NIGHT_START,
     CONF_WINTER_RUNTIME_MIN,
     DEFAULTS,
@@ -90,6 +91,24 @@ def migrate_v1_data(old: dict[str, Any]) -> dict[str, Any]:
     # manual speed select (default select.pool_pumpendrehzahl) - not migrated.
     new, _ = fix_swapped_intervals(new)
     return new
+
+
+def migrate_verify_settle(data: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """1.0.7: verify settle time 90 s (old default) -> 180 s (new default).
+
+    The cloud reports a stale snapshot 30–35 s after a write and the real value
+    ~70 s+ after it, so verdicts need a longer settle time. Only the old default
+    90 is changed; any other value is kept. Returns (new data, changed).
+    """
+    new = dict(data)
+    try:
+        value = float(new.get(CONF_VERIFY_SETTLE_S))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return new, False
+    if value == 90:
+        new[CONF_VERIFY_SETTLE_S] = DEFAULTS[CONF_VERIFY_SETTLE_S]
+        return new, True
+    return new, False
 
 
 def migrate_winter_night_start(data: dict[str, Any]) -> tuple[dict[str, Any], bool]:

@@ -19,7 +19,7 @@ Within summer, **max runtime** wins over everything except frost protection, inc
 | `frost` | outdoor < frost temp (2 °C), or **no valid outdoor source** | mode `manual`, speed `slow`, switch on |
 | `frost_extreme` | outdoor ≤ extreme frost temp (−10 °C) | mode `manual`, speed `medium`, switch on |
 | `manual_hold` | a manual change was detected, hold not expired | nothing |
-| `summer_filtration` | summer, now inside a schedule interval | mode `auto`, schedule (speed `medium`), heating target |
+| `summer_filtration` | summer, now inside a schedule interval | mode `auto`, schedule (speed `medium`) |
 | `summer_heating` | summer, PV heating active | mode `heat`, schedule, heating target |
 | `summer_idle` | summer, outside the intervals, **or max runtime reached** | normally as summer_filtration; at max runtime: `manual` + switch off until midnight |
 | `winter_normal` | winter, no frost | mode `auto`, schedule (speed `slow`) |
@@ -49,7 +49,14 @@ If no source is valid, the integration treats it as frost and sends a high-prior
   The total (union) is the target runtime. A block that would cross midnight is split at midnight (see "Pool interval rules").
   Unused intervals are written as 1-minute fillers. All interval speeds are `medium`.
 - **PV heating**: when the solar excess entity is on (and `select.smart_pool_summer_heating` = on), the mode is `heat`; otherwise `auto`.
-  A minimum on/off time (15 min) prevents flapping. `number.pool_heizung_mindesttemperatur` is set to the heating target only when it differs. Heating runtime counts as filtration runtime.
+  A minimum on/off time (15 min) prevents flapping. Heating runtime counts as filtration runtime.
+- **Heating target (1.0.7):** `number.pool_heizung_mindesttemperatur` is written **only in summer while PV heating is
+  active** (mode `heat`), never in winter and never in `auto`, and only when it differs. Live 2026-12-10: every write of
+  32 °C showed 32 in HA and the pool reported 34 again exactly 30 s later (5 times, 11:33–11:37). The entity range is
+  5–40 °C with step 1, so 32 is a valid value for HA; the pool controller itself refuses it (most likely its own
+  heating minimum or no heating module configured – not visible through the Vistapool entities). A refused value is
+  retried like every other write (see "Retry after a failed write") and after the last attempt of the day not written
+  again until tomorrow (one notification).
 - **Max runtime** reached (runtime today ≥ max): `manual` + switch off for the rest of the day. At midnight the runtime resets and the mode returns to `auto`.
 
 ## Winter
@@ -92,6 +99,10 @@ The Vistapool integration (HA core, `aioaquarite`) has no enable/disable flag pe
 3. **Reading the pool:** an interval of exactly 1 minute or of zero length counts as **unused** (runtime, overlap check,
    status attributes `active_schedule`/`planned_schedule` show `unused`). An interval crossing midnight is reported
    as a schedule problem ("interval N crosses midnight").
+   **Since 1.0.7** a 1-minute interval that lies **inside** (overlaps) a used interval is not unused: it is kept as it
+   is, reported as an overlap in `schedule_problems`, `schedule_matches` is false and the schedule is rewritten (repair).
+   Live 2026-12-10 11:40: 3 = 02:00–02:01 inside 2 = 01:00–02:30. A filler directly after a used interval only touches
+   it and stays "unused".
 4. **Slot order:** the intervals are assigned to the slots so that the fewest times change and a safe write order exists.
    The order is **not** always "earliest → interval 1": the pool rejects every intermediate state with an overlap, an
    interval crossing midnight or a zero-length interval, so with single-field writes the order of the intervals along
@@ -109,16 +120,17 @@ Only when one of these is true (otherwise the pool schedule is left alone):
 1. The season was changed with the select (a state change: always, immediately).
 2. The schedule on the pool is invalid: overlapping intervals, an unknown time or an interval crossing midnight. This also covers intervals set by hand.
    The problems are logged and shown as the status attribute `schedule_problems`. The schedule is rewritten only while the integration is in control, not during a manual hold.
-   **Repair (1.0.5):** an invalid schedule is rewritten even if today's schedule verification already failed, but at most
-   **one repair attempt per day** (`schedule_repair` entry in the decision log). If that repair fails too, no further
-   schedule write that day (no loop). An `unknown` interval time is overwritten (it is not treated as unavailable).
+   A repair write is logged as `schedule_repair`. An `unknown` interval time is overwritten (it is not treated as
+   unavailable). Since 1.0.7 a failed repair is retried by the backoff (see below), no longer once per day.
 3. A used interval has the wrong speed for the season (for example the winter schedule is still active in summer).
 4. Summer only: a refill window is not covered by the schedule (for example after the windows were changed in the options).
 5. **Structure change (1.0.6):** the plan's structure differs from the pool schedule – a different number of used
-   intervals or different start times (`logic.plan_structure`; the slot order and the end times do not count). This
-   rewrite happens at most once per day (stored as `last_structure_rewrite_day`), like a state change but without a loop.
+   intervals or different start times (`logic.plan_structure`; the slot order and the end times do not count). At most
+   one **successful** structure rewrite per day (`last_structure_rewrite_day`, set when the rewrite is verified since
+   1.0.7; a failed one is retried by the backoff).
    Example: the 1.0.5 winter schedule 22:00–23:59 + 00:00–02:00 has the same runtime as the 1.0.6 plan but another structure.
-6. The total runtime differs by more than the threshold (60 min). This rewrite happens at most once per day.
+6. The total runtime differs by more than the threshold (60 min). At most one successful threshold rewrite per day
+   (marker set on verification since 1.0.7).
 
 A rewrite writes only the values that differ, as one batch, and then verifies it (see below).
 
@@ -128,23 +140,65 @@ about 30 s and then the old value comes back. So the times are not written slot 
 finds the shortest order of single writes in which no intermediate schedule gets a problem it did not have before:
 no new overlap, no interval crossing midnight and (since 1.0.5) no zero-length interval on the way.
 The speeds are written after the times, with a 2 s pause between schedule writes.
-If verification of a schedule fails (after one re-apply), the schedule is not rewritten again that day, except on a
-season/state change (no write loop).
+If verification of a schedule fails (after one re-apply), the schedule is retried with the backoff (1.0.7; until 1.0.6
+it was suspended for the rest of the day).
 
 ## Writes, unavailability and verification
 
 - Only values that differ from the current state are written. Nothing is written before HA has fully started, and nothing in test mode.
 - Each write batch is verified. While the written entities are `unavailable`, the integration waits and records no errors.
-  The state right after a write is optimistic (not yet confirmed by the cloud), so a batch counts as **verified** only
-  when `verify_settle_seconds` (90 s) have passed since the write and the values still match. After that it is watched
-  for one more settle time.
-- **Revert:** a value that showed the written value and then goes back (the pool rejected the write) → `verify_failed`
-  entry ("pool reverted the write"), the batch is written **once** more (schedule in safe order), then verified again.
-  A second revert → `verify_failed` + notification. A revert is never treated as a manual change.
-- When a value never showed the written value and still differs after `reapply_after_seconds` (120 s), it is written **once** more.
-  If it is still wrong after `verify_timeout_minutes` (15 min), a notification is sent.
+- **Late decision (1.0.7).** The state right after a write is optimistic (not yet confirmed by the cloud), and the cloud
+  can report a **stale snapshot** (the old value) about 30–35 s after a write before the real value arrives about 70 s+
+  after it (live 2026-12-10 11:36: `2_ende` showed 02:00 again at 11:37:11, the pool had 02:30). So a batch is decided
+  only when `verify_settle_seconds` (**180 s**, was 90) have passed since the write **and** none of its values changed
+  during the last `verify_settle_seconds`:
+  - **verified:** all values match and are stable. After that the batch is watched for a late revert for 2 × settle.
+  - **revert:** a value that showed the written value went back and **stayed** back for the settle time → `verify_failed`
+    entry ("pool reverted the write"), the batch is written **once** more (schedule in safe order), then verified
+    again. An early "back to the old value" followed by the written value is no revert, and nothing is re-applied
+    while the first write may still be in flight. A second revert = failed attempt → retry (below).
+  - A value that never showed the written value and is still different (and stable) after `reapply_after_seconds`
+    (120 s) and the settle time is written **once** more. Still wrong after `verify_timeout_minutes` (15 min) = failed.
+  - Every state report of a verified entity is in the detailed log (`report`, seconds since the write).
+- **Re-apply only what is still wanted (1.0.7):** a re-apply writes only values the current decision still wants (season
+  plan, mode, switch, speed, heating target). A user season change drops the pending verifications of the old season
+  (`verify_dropped`). Live 2026-12-10: the summer heating target was re-applied after the switch to winter.
 - An entity in an unverified batch is not written again (no write storms).
 - Every batch result is a `verified`, `reverted` or `failed` event. `sensor.smart_pool_unavailability` shows the last, average and max unavailable time and time to verification over 30 days.
+
+## Retry after a failed write (1.0.7)
+
+User request 2026-12-10: failed writes are retried after some time instead of waiting until the next day.
+
+- Per **write kind**: `schedule` (interval times and speeds), `mode`, `switch`, `speed`, `heat_target`.
+- A **failed attempt** = a verification that failed including its one re-apply (second revert, or still wrong after the
+  timeout), or a write error.
+- After a failed attempt the same kind is written again (if the decision still wants it) after `retry_delay_minutes`
+  (**30 min**), then after **60 min**, then after **120 min** (doubling); at most `retry_max_attempts` (**4**) attempts
+  per day. After the last one: `retry_exhausted` entry, **one notification**, no further write of that kind until the
+  next day.
+- The counter is reset by a **success** (verified write of that kind), a **new day**, or a **state change** (season
+  changed with the select, frost entry or frost exit) – `retry_reset` entry.
+- Decision log: `retry_scheduled` (attempt n failed, next attempt at …), `retry_wait` (a write is held back, once per
+  wait), `retry_exhausted`, `retry_reset`. Status attribute `retry`: per kind `failures`, `next_attempt`, `gave_up_today`.
+- **Frost protection is never delayed:** in frost, `mode`, `switch` and `speed` are not subject to the backoff (written on
+  every check when different, failures notified as before), and the pump running check stays as it is.
+- **Leaving frost** (mode back to `auto`) is a normal `mode` write with this retry: if the first write fails, it is
+  tried again after 30, 60 and 120 min, so the pump does not stay in `manual` + on for the rest of the day. If all
+  attempts fail the pump stays in `manual` + on (safe side) and there is one notification.
+
+## Reaction times (frost)
+
+- **Evaluation:** every `update_interval_minutes` (1 min) and 2–5 s after a state change of the pump entities, the
+  schedule, the PV and power sensors. The outdoor temperature sensors are read at every evaluation, so a new outdoor
+  value takes effect within **1 minute** of the sensor's own update (Netatmo reports about every 10 min; a source older
+  than 120 min is skipped, and with no valid source the integration treats it as frost).
+- **Frost entry** (outdoor < 2 °C; extreme ≤ −10 °C): at the same evaluation mode `manual`, speed `slow` (extreme:
+  `medium`), switch on – no backoff. Pump running check: the pump must draw ≥ 150 W within 60 s; otherwise the state is
+  re-applied once, then a high-priority notification and a re-apply on every check (every minute).
+- **Frost exit** (outdoor ≥ frost temp + hysteresis = 3 °C; extreme exit at ≥ −9 °C): mode `auto` (speed and switch are
+  not touched, the pool runs its schedule); the schedule is checked and rewritten only if needed. The mode write is
+  verified after the settle time (≥ 180 s) and retried after 30/60/120 min if it fails (see above).
 
 ## Manual changes → hold
 
@@ -218,7 +272,9 @@ The same entries go to the HA logbook on `sensor.smart_pool_status`.
 | `manual_hold_minutes` | 120 | |
 | `verify_timeout_minutes` | 15 | unavailability grace and verify time |
 | `reapply_after_seconds` | 120 | |
-| `verify_settle_seconds` | 90 | a write counts as verified only after this time |
+| `verify_settle_seconds` | 180 | a write is decided (verified/reverted) only after this time and when its values were stable for this time (90 until 1.0.6) |
+| `retry_delay_minutes` | 30 | first retry after a failed write; then 2×, 4× (30, 60, 120 min) |
+| `retry_max_attempts` | 4 | attempts per write kind per day |
 | `update_interval_minutes` | 1 | periodic evaluation (state changes also trigger one) |
 | `backwash_interval_summer_days` / `_winter_days` | 10 / 21 | |
 
@@ -245,3 +301,10 @@ Runtime settings (stored, not options): season, summer heating on/off, **test mo
 - The 0.5.x entry had interval 3 configured as start = `time.pool_filtrationsintervall_3_ende`, end = `time.pool_filtrationsintervall_3_start`. The v1 → v2 migration kept that, so the active schedule showed interval 3 as `11:00-06:00` instead of `06:00-11:00`, the validation reported false overlaps, and a schedule rewrite would have written start and end swapped.
 - Config entry minor version 3 (`async_migrate_entry` → `migration.fix_swapped_intervals`, unit tests in `tests/test_migration.py`): runs once on entry data and options and swaps an interval's start/end entities only when the start entity ID ends in `_ende`/`_end` and the end entity ID ends in `_start`. Every swap is logged as a warning. `migrate_v1_data` applies the same fix.
 - Intervals that only touch (one ends at 06:00, the next starts at 06:00) do not overlap (`[start, end)` segments; tests in `tests/test_logic.py`).
+
+## Verify settle time, migration 2.4 → 2.5 (1.0.7)
+
+Config entry minor version 5 (`async_migrate_entry` → `migration.migrate_verify_settle`, unit test in
+`tests/test_migration.py`): a stored `verify_settle_seconds` of 90 (the old default) becomes 180; any other value is kept.
+The old store fields `schedule_failed_day` / `schedule_repair_day` (day-long suspension) are no longer used; the retry
+state is stored as `retry_backoff`.

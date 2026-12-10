@@ -163,11 +163,24 @@ def is_filler(interval: Optional[Interval]) -> bool:
     return interval is not None and interval[1] - interval[0] == FILLER_LEN
 
 
+def _overlaps(a: Interval, b: Interval) -> bool:
+    return any(sa < eb and sb < ea for sa, ea in _segments(a) for sb, eb in _segments(b))
+
+
 def normalize_active(intervals: Sequence[Optional[Interval]]) -> List[Optional[Interval]]:
-    """Schedule read from the pool → zero-length and 1-minute filler intervals become UNUSED."""
+    """Schedule read from the pool → zero-length and 1-minute filler intervals become UNUSED.
+
+    Since 1.0.7 a 1-minute interval that lies inside (overlaps) a used interval is
+    NOT unused: it is kept as it is, so the overlap check reports it and the
+    schedule does not match the plan (live 2026-12-10: 3 = 02:00–02:01 inside
+    2 = 01:00–02:30). A filler directly after/before a used interval only touches it.
+    """
+    used = [iv for iv in intervals if iv is not None and length(iv) and not is_filler(iv)]
     out: List[Optional[Interval]] = []
     for iv in intervals:
-        if iv is not None and (length(iv) == 0 or is_filler(iv)):
+        if iv is not None and length(iv) == 0:
+            out.append(UNUSED)
+        elif is_filler(iv) and not any(_overlaps(iv, u) for u in used):  # type: ignore[arg-type]
             out.append(UNUSED)
         else:
             out.append(iv)
@@ -510,6 +523,7 @@ class Decision:
     schedule_problems: List[str] = field(default_factory=list)
     planned_speed: Optional[str] = None  # speed of the season's planned schedule
     schedule_matches: bool = False  # planned == active, slot by slot (1.0.6)
+    pool_slots: List[Interval] = field(default_factory=list)  # season plan in pool slot order with fillers (1.0.7)
 
 
 # ---------------------------------------------------------------------------
@@ -678,27 +692,6 @@ def schedule_rewrite_reason(
     return "", False, problems, False
 
 
-def schedule_write_allowed(
-    today: str,
-    failed_day: Optional[str],
-    repair_day: Optional[str],
-    force: bool,
-    repair: bool,
-) -> Tuple[bool, bool]:
-    """May a schedule be written now? Returns (allowed, repair_override).
-
-    After a failed schedule verification no schedule is written again that day
-    (no loop), except on a season/state change (`force`) or – once per day – to
-    repair an invalid schedule on the pool (`repair`, since 1.0.5). A repair
-    write sets repair_day = today, so a failed repair is not retried that day.
-    """
-    if failed_day != today or force:
-        return True, False
-    if repair and repair_day != today:
-        return True, True
-    return False, False
-
-
 def next_heat_state(inputs: LogicInputs, cfg: LogicConfig, allowed: bool) -> Tuple[bool, Optional[datetime]]:
     """PV heating with a minimum on/off time against flapping."""
     want = bool(allowed and inputs.pv_active and inputs.heating_enabled)
@@ -742,6 +735,7 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
             schedule_problems=schedule_problems,
             planned_speed=planned_speed,
             schedule_matches=matches,
+            pool_slots=list(slots),
             **kwargs,
         )
 
@@ -808,7 +802,8 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
             status=unavailable_status or status,
             reason=why,
             mode="heat" if heat else "auto",
-            heat_target=float(cfg.heat_target_c),
+            # 1.0.7: the heating target is only written in summer while PV heating is active
+            heat_target=float(cfg.heat_target_c) if heat else None,
             heat_active=heat,
         )
         d.heat_changed_at = heat_at

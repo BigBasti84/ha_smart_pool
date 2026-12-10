@@ -10,7 +10,13 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import CONFIG_MINOR_VERSION, CONFIG_VERSION, CURRENT_ENTITIES, DOMAIN, PLATFORMS
 from .controller import SmartPoolController
-from .migration import entity_id_renames, fix_swapped_intervals, migrate_v1_data, migrate_winter_night_start
+from .migration import (
+    entity_id_renames,
+    fix_swapped_intervals,
+    migrate_v1_data,
+    migrate_verify_settle,
+    migrate_winter_night_start,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -29,7 +35,18 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _fix_interval_mapping_1_0_2(hass, entry)
     if entry.version == CONFIG_VERSION and entry.minor_version < 4:
         _winter_night_start_1_0_6(hass, entry)
+    if entry.version == CONFIG_VERSION and entry.minor_version < 5:
+        _verify_settle_1_0_7(hass, entry)
     return True
+
+
+def _verify_settle_1_0_7(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Once: old default verify settle time 90 s -> new default 180 s (data and options)."""
+    data, changed_data = migrate_verify_settle(dict(entry.data))
+    options, changed_options = migrate_verify_settle(dict(entry.options)) if entry.options else ({}, False)
+    if changed_data or changed_options:
+        _LOGGER.info("Smart Pool: verify settle time 90 s (old default) changed to 180 s (1.0.7 revert decision)")
+    hass.config_entries.async_update_entry(entry, data=data, options=options, minor_version=5)
 
 
 def _winter_night_start_1_0_6(hass: HomeAssistant, entry: ConfigEntry) -> None:

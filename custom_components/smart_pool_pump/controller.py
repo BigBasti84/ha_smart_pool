@@ -62,6 +62,8 @@ from .const import (
     CONF_REFILL_1_START,
     CONF_REFILL_2_END,
     CONF_REFILL_2_START,
+    CONF_RETRY_DELAY_MIN,
+    CONF_RETRY_MAX_ATTEMPTS,
     CONF_SCHEDULE_THRESHOLD_MIN,
     CONF_SOLAR_EXCESS_SENSOR,
     CONF_SUMMER_MAX_RUNTIME_MIN,
@@ -83,7 +85,16 @@ from .const import (
     SIGNAL_UPDATE,
     UID_STATUS,
 )
-from .tracking import OwnWrites, PendingVerify, UnavailabilityStats, entities_in, values_equal
+from .tracking import (
+    FROST_EXEMPT_KEYS,
+    OwnWrites,
+    PendingVerify,
+    RetryBackoff,
+    UnavailabilityStats,
+    entities_in,
+    values_equal,
+    write_allowed,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -148,8 +159,7 @@ class SmartPoolController:
         self.frost_level = L.FROST_NONE
         self.last_threshold_rewrite_day: Optional[str] = None
         self.last_structure_rewrite_day: Optional[str] = None
-        self.schedule_failed_day: Optional[str] = None
-        self.schedule_repair_day: Optional[str] = None
+        self.backoff = self._new_backoff()
         self.stats = UnavailabilityStats()
 
         # runtime only
@@ -173,6 +183,13 @@ class SmartPoolController:
         self.pump_expected = False
 
     # ------------------------------------------------------------------ setup
+    def _new_backoff(self, entries: Optional[dict] = None) -> RetryBackoff:
+        return RetryBackoff(
+            first_delay=timedelta(minutes=max(1, int(self.cfg.get(CONF_RETRY_DELAY_MIN) or 30))),
+            max_attempts=max(1, int(self.cfg.get(CONF_RETRY_MAX_ATTEMPTS) or 4)),
+            entries=entries,
+        )
+
     @property
     def logic_cfg(self) -> L.LogicConfig:
         c = self.cfg
@@ -274,8 +291,8 @@ class SmartPoolController:
         self.frost_level = data.get("frost_level") or L.FROST_NONE
         self.last_threshold_rewrite_day = data.get("last_threshold_rewrite_day")
         self.last_structure_rewrite_day = data.get("last_structure_rewrite_day")
-        self.schedule_failed_day = data.get("schedule_failed_day")
-        self.schedule_repair_day = data.get("schedule_repair_day")
+        # 1.0.7: schedule_failed_day / schedule_repair_day (day-long suspension) are replaced by the retry backoff
+        self.backoff = self._new_backoff(data.get("retry_backoff") or {})
         self.stats = UnavailabilityStats(events=list(data.get("unavailability_events") or []))
         self.stats.prune(dt_util.now())
 
@@ -296,8 +313,7 @@ class SmartPoolController:
             "frost_level": self.frost_level,
             "last_threshold_rewrite_day": self.last_threshold_rewrite_day,
             "last_structure_rewrite_day": self.last_structure_rewrite_day,
-            "schedule_failed_day": self.schedule_failed_day,
-            "schedule_repair_day": self.schedule_repair_day,
+            "retry_backoff": self.backoff.to_dict(),
             "unavailability_events": self.stats.events,
         }
 
@@ -413,6 +429,13 @@ class SmartPoolController:
             self.force_schedule = True  # season change → set the new season's state immediately
             self.heat_active, self.heat_changed_at = False, None
             self._log("season", "", season, old or "", "season changed", always=True)
+            # 1.0.7: never re-apply the old season's writes (live 2026-12-10: the summer heating
+            # target was re-applied after the switch to winter)
+            dropped = [p.label for p in self._pending if p.verified_at is None]
+            self._pending = []
+            if dropped:
+                self._log("verify_dropped", "", "", "", "season changed → pending verification dropped: "
+                          + "; ".join(dropped), always=True)
         self._save()
         self.request_run()
 
@@ -641,6 +664,12 @@ class SmartPoolController:
         )
         d = L.decide(inputs, cfg)
         prev_status = self.status
+        if self.force_schedule or d.frost_level != self.frost_level:
+            # state change (season select, frost entry/exit) → every write kind starts again
+            cleared = self.backoff.reset_all()
+            if cleared:
+                self._log("retry_reset", "", ", ".join(cleared), "",
+                          "state change → retry counters reset", always=True)
         self.decision = d
         self.status = d.status
         self.frost_level = d.frost_level
@@ -682,7 +711,7 @@ class SmartPoolController:
         # --- writes
         if self._started:
             await self._apply(d, now)
-            await self._verify(now)
+            await self._verify(d, now)
             await self._check_pump(d, now)
         self.force_schedule = False
 
@@ -715,6 +744,60 @@ class SmartPoolController:
         if d.switch is not None:
             out.append((self._e(CONF_PUMP_SWITCH), "switch", "on" if d.switch else "off"))
         return [w for w in out if w[0]]
+
+    def _write_key(self, entity_id: str) -> str:
+        """Write kind for the retry backoff."""
+        if entity_id in self._schedule_entities:
+            return "schedule"
+        if entity_id == self._e(CONF_PUMP_MODE_SELECT):
+            return "mode"
+        if entity_id == self._e(CONF_PUMP_SWITCH):
+            return "switch"
+        if entity_id == self._e(CONF_PUMP_SPEED_SELECT):
+            return "speed"
+        if entity_id == self._e(CONF_HEAT_TARGET_NUMBER):
+            return "heat_target"
+        return entity_id
+
+    def _desired_values(self, d: L.Decision) -> dict[str, str]:
+        """Values the current decision wants (re-applies only write these, 1.0.7).
+
+        Schedule entities: the season plan in pool slot order (also while no rewrite is
+        needed); the others: only what the decision writes (None = not wanted now).
+        """
+        out = {e: v for e, _k, v in self._desired_writes(d)}
+        if d.pool_slots and d.planned_speed:
+            for i, (start, end) in enumerate(d.pool_slots[:3]):
+                for key, val in ((CONF_INTERVAL_STARTS[i], L.fmt_time(start)), (CONF_INTERVAL_ENDS[i], L.fmt_time(end)),
+                                 (CONF_INTERVAL_SPEEDS[i], d.planned_speed)):
+                    if self._e(key):
+                        out.setdefault(self._e(key), val)
+        return out
+
+    def _backoff_allows(self, key: str, d: L.Decision, now: datetime) -> bool:
+        return write_allowed(self.backoff, key, d.frost_level != L.FROST_NONE, now)
+
+    async def _attempt_failed(self, key: str, d: L.Decision, now: datetime, details: str) -> None:
+        """Record a failed attempt in the backoff, log the next retry or give up for today (notify once)."""
+        if d.frost_level != L.FROST_NONE and key in FROST_EXEMPT_KEYS:
+            # frost: retried on every check as before (no backoff); notify as before
+            self._notified.discard("verify_failed")
+            await self._notify("verify_failed", "Smart Pool: pool settings not applied",
+                               f"The pool does not keep the written values (after one re-apply): {details}")
+            return
+        failures, nxt = self.backoff.failed(key, now)
+        if nxt is not None:
+            self._log("retry_scheduled", key, nxt.strftime("%H:%M"), str(failures),
+                      f"attempt {failures}/{self.backoff.max_attempts} failed → next attempt at {nxt.strftime('%H:%M')}",
+                      always=True)
+            return
+        self._log("retry_exhausted", key, "", str(failures),
+                  f"{failures} attempts failed today → no further {key} write until tomorrow (or a state change)",
+                  always=True)
+        await self._notify(f"retry_exhausted_{key}_{now.date().isoformat()}",
+                           f"Smart Pool: {key} not applied today",
+                           f"The pool did not keep the {key} write after {failures} attempts today: {details}. "
+                           "No further attempt until tomorrow or a state change (season, frost).")
 
     @staticmethod
     def _kind(entity_id: str) -> str:
@@ -819,20 +902,24 @@ class SmartPoolController:
                 continue  # wait for availability; an 'unknown' interval time is overwritten (repair)
             todo.append((entity_id, kind, value, current))
 
-        sched = [w for w in todo if w[0] in schedule_ents]
+        # 1.0.7: retry backoff per write kind instead of a day-long suspension (frost never delayed)
         today = now.date().isoformat()
-        allowed, repair = L.schedule_write_allowed(today, self.schedule_failed_day, self.schedule_repair_day,
-                                                   self.force_schedule, d.schedule_repair)
-        if sched and not allowed:
-            # The pool rejected the schedule today even after one re-apply: no write loop.
-            key = "schedule_suspended"
-            if key not in self._notified:
-                self._notified.add(key)
-                self._log("schedule_suspended", "", "", "",
-                          "schedule verification failed today → no further rewrites until tomorrow "
-                          "(or a season/state change)", always=True)
-            todo = [w for w in todo if w[0] not in schedule_ents]
-            sched = []
+        waiting: dict[str, Optional[datetime]] = {}
+        for w in todo:
+            key = self._write_key(w[0])
+            if not self._backoff_allows(key, d, now):
+                waiting[key] = self.backoff.next_at(key, now)
+        if waiting:
+            todo = [w for w in todo if self._write_key(w[0]) not in waiting]
+            for key, nxt in waiting.items():
+                tag = f"retry_wait_{key}_{nxt.isoformat() if nxt else today}"
+                if tag not in self._notified:
+                    self._notified.add(tag)
+                    self._log("retry_wait", key, nxt.strftime("%H:%M") if nxt else "tomorrow", "",
+                              f"previous {key} write failed → next attempt "
+                              + (f"at {nxt.strftime('%H:%M')}" if nxt else "tomorrow (attempts used up)"),
+                              always=True)
+        sched = [w for w in todo if w[0] in schedule_ents]
         if sched and any(e in in_flight or self._unavailable(e) for e in schedule_ents):
             # never write part of a schedule while other parts are unavailable or still verifying
             todo = [w for w in todo if w[0] not in schedule_ents]
@@ -843,6 +930,9 @@ class SmartPoolController:
         times = {e: v for e, k, v, _c in sched if k == "time"}
         if times:
             batch.update(await self._write_schedule(times, now, why))
+        failed_keys: set[str] = set()
+        if times and not all(e in batch for e in times):
+            failed_keys.add("schedule")
         for entity_id, kind, value, _current in todo:
             if kind == "time" and entity_id in schedule_ents:
                 continue
@@ -850,24 +940,28 @@ class SmartPoolController:
                 continue  # times were not all written → do not change the speeds now
             if await self._write(entity_id, kind, value, now, why):
                 batch[entity_id] = value
+            else:
+                failed_keys.add(self._write_key(entity_id))
+        for key in failed_keys:
+            await self._attempt_failed(key, d, now, "write error (see decision log)")
         if batch:
             # a new write replaces the late-revert watch of the same entities
             self._pending = [p for p in self._pending if p.verified_at is None or not set(p.written) & set(batch)]
+            tags: set[str] = set()
             if any(e in batch for e in schedule_ents):
+                # 1.0.7: the once-per-day markers are set when the rewrite is verified, so a
+                # failed rewrite is retried by the backoff
                 if d.schedule_by_threshold:
-                    self.last_threshold_rewrite_day = today
+                    tags.add("threshold")
                 if d.schedule_by_structure:
-                    self.last_structure_rewrite_day = today  # max. one structure rewrite per day, no loop
-                if d.schedule_repair or repair:
-                    self.schedule_repair_day = today  # max. one repair attempt per day, no loop
+                    tags.add("structure")
+                if d.schedule_repair:
                     self._log("schedule_repair", "", "", "",
-                              "pool schedule is invalid (" + "; ".join(d.schedule_problems) + ") → repair write"
-                              + (" despite today's failed verification" if repair else "")
-                              + "; no further repair today if it fails", always=True)
-                self._notified.discard("schedule_suspended")
+                              "pool schedule is invalid (" + "; ".join(d.schedule_problems) + ") → repair write",
+                              always=True)
             label = ", ".join(f"{e.split('.', 1)[1]}={v}" for e, v in batch.items())
             self._pending.append(PendingVerify(written=batch, written_at=now, label=label,
-                                               previous={e: previous.get(e) for e in batch}))
+                                               previous={e: previous.get(e) for e in batch}, tags=tags))
             # check back when the settle time is over; state reports also trigger a run
             self.request_run(delay=float(self.cfg[CONF_VERIFY_SETTLE_S]) + 1)
 
@@ -883,9 +977,14 @@ class SmartPoolController:
                 continue
             await self._write(e, self._kind(e), p.written[e], now, why)
 
-    async def _verify(self, now: datetime) -> None:
+    def _still_wanted(self, p: PendingVerify, ents: list[str], desired: dict[str, str]) -> list[str]:
+        """Entities of a batch the current decision still wants with the same value (1.0.7)."""
+        return [e for e in ents if e in desired and values_equal(p.written[e], desired[e])]
+
+    async def _verify(self, d: L.Decision, now: datetime) -> None:
         if not self._pending:
             return
+        desired = self._desired_values(d)
         reapply_after = timedelta(seconds=int(self.cfg[CONF_REAPPLY_AFTER_S]))
         settle = timedelta(seconds=int(self.cfg[CONF_VERIFY_SETTLE_S]))
         timeout = self._verify_window
@@ -895,15 +994,22 @@ class SmartPoolController:
             action, ents = p.update(now, states, reapply_after, timeout, settle)
             if p.verified_at is not None and action != "reverted":
                 # verified earlier: only watched for a late revert for one more settle time
-                if action in ("verified", "wait") and now - p.verified_at < max(settle, timedelta(seconds=60)):
+                # (a revert is decided only after it has been stable for `settle`, so watch 2 × settle)
+                if action in ("verified", "wait") and now - p.verified_at < max(2 * settle, timedelta(seconds=60)):
                     still.append(p)
                 continue
             if action == "wait":
                 still.append(p)
                 continue
             if action == "reapply":
-                await self._rewrite(p, ents, now, f"re-apply ({p.label})")
-                self._log("reapply", ", ".join(ents), "", "", f"read-back differs, re-applied once ({p.label})",
+                wanted = self._still_wanted(p, ents, desired)
+                if not wanted:
+                    self._log("reapply_skipped", ", ".join(ents), "", "",
+                              f"read-back differs, but the current decision no longer wants these values ({p.label})",
+                              always=True)
+                    continue
+                await self._rewrite(p, wanted, now, f"re-apply ({p.label})")
+                self._log("reapply", ", ".join(wanted), "", "", f"read-back differs, re-applied once ({p.label})",
                           verified=False, always=True)
                 still.append(p)
                 continue
@@ -920,8 +1026,15 @@ class SmartPoolController:
                 self._log("verify_failed", ", ".join(ents), "", "",
                           f"pool reverted the write after {(now - p.written_at).total_seconds():.0f} s: {details}",
                           verified=False, always=True)
+                wanted = self._still_wanted(p, list(p.written), desired)
+                if not wanted:
+                    self._log("reapply_skipped", ", ".join(ents), "", "",
+                              f"pool reverted, but the current decision no longer wants these values ({p.label})",
+                              always=True)
+                    continue
                 if not p.reapplied:
-                    await self._rewrite(p, list(p.written), now, f"re-apply after revert ({p.label})")
+                    p.written = {e: p.written[e] for e in wanted}  # only what the decision still wants
+                    await self._rewrite(p, wanted, now, f"re-apply after revert ({p.label})")
                     p.restart(now)
                     self._log("reapply", ", ".join(p.written), "", "", f"pool reverted, re-applied once ({p.label})",
                               verified=False, always=True)
@@ -943,16 +1056,22 @@ class SmartPoolController:
                           f"unavailable {event['unavailable_s']:.0f} s)",
                           verified=True, always=True)
                 p.verified_at = now
+                today = now.date().isoformat()
+                if "threshold" in p.tags:
+                    self.last_threshold_rewrite_day = today  # max. one threshold rewrite per day, no loop
+                if "structure" in p.tags:
+                    self.last_structure_rewrite_day = today  # max. one structure rewrite per day, no loop
+                for key in sorted({self._write_key(e) for e in p.written}):
+                    if self.backoff.succeeded(key):
+                        self._log("retry_reset", key, "", "", f"{key} write verified → retry counter reset",
+                                  always=True)
                 still.append(p)
                 self.request_run(delay=max(settle.total_seconds(), 60.0) + 1)
             else:
-                if any(e in self._schedule_entities for e in p.written):
-                    self.schedule_failed_day = now.date().isoformat()
                 details = ", ".join(f"{e}: wrote {p.written[e]}, reads {states.get(e)}" for e in ents)
                 self._log("verify_failed", ", ".join(ents), "", "", details, verified=False, always=True)
-                self._notified.discard("verify_failed")
-                await self._notify("verify_failed", "Smart Pool: pool settings not applied",
-                                   f"The pool does not keep the written values (after one re-apply): {details}")
+                for key in sorted({self._write_key(e) for e in (ents or list(p.written))}):
+                    await self._attempt_failed(key, d, now, details)
         self._pending = still
 
     async def _check_pump(self, d: L.Decision, now: datetime) -> None:
@@ -1035,6 +1154,7 @@ class SmartPoolController:
             "manual_hold_until": _iso(self.hold_until) if self.hold_active else None,
             "pool_available": pool_available,
             "pending_verifications": [p.label for p in self._pending if p.verified_at is None],
+            "retry": self.backoff.status(now),
         }
 
     def backwash_attrs(self) -> tuple[Optional[str], dict[str, Any]]:
