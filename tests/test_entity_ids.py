@@ -71,4 +71,4 @@ def test_rename_skips_taken_target_and_is_idempotent():
 
 
 def test_minor_version():
-    assert (C.CONFIG_VERSION, C.CONFIG_MINOR_VERSION) == (2, 3)
+    assert (C.CONFIG_VERSION, C.CONFIG_MINOR_VERSION) == (2, 4)

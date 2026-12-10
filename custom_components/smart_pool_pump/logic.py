@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from typing import List, Optional, Sequence, Tuple
 
 DAY = 1440
@@ -222,8 +223,18 @@ def assign_slots(
 
     Tries every slot order (3! = 6), fewest changed fields first, and returns the
     first one for which a safe write order exists (`plan_schedule_writes`).
-    Falls back to the order with the fewest changed fields.
+    Falls back to the order with the fewest changed fields. Cached: since 1.0.6 the
+    planned schedule is shown in this slot order on every evaluation.
     """
+    return list(_assign_slots_cached(tuple(tuple(iv) for iv in desired),
+                                     tuple(tuple(r) for r in current_raw)))
+
+
+@lru_cache(maxsize=32)
+def _assign_slots_cached(
+    desired: Tuple[Interval, ...],
+    current_raw: Tuple[Tuple[Optional[int], Optional[int]], ...],
+) -> Tuple[Interval, ...]:
     from itertools import permutations
 
     current = [(a, b) if a is not None and b is not None else None for a, b in current_raw]
@@ -237,17 +248,63 @@ def assign_slots(
 
     orders = sorted(dict.fromkeys(permutations(desired)), key=changes)  # stable: keeps first-best
     for order in orders:
-        if plan_schedule_writes(current, list(order), current_raw) is not None:
-            return list(order)
-    return list(orders[0]) if orders else list(desired)
+        if plan_schedule_writes(current, list(order), list(current_raw)) is not None:
+            return tuple(order)
+    return tuple(orders[0]) if orders else tuple(desired)
 
 
 def schedule_for_pool(
     planned: Sequence[Interval],
     current_raw: Sequence[Tuple[Optional[int], Optional[int]]],
 ) -> List[Interval]:
-    """Planned schedule → values to write: fillers for unused slots, best slot order."""
+    """Planned schedule → values to write: fillers for unused slots, best slot order.
+
+    The slot order is the one with the fewest writes that has a safe write order
+    (1.0.5, kept in 1.0.6 – the user's decision "option A" of 2026-12-10). It is not
+    always "earliest → interval 1"; the planned schedule is reported in this order,
+    so planned[i] and active[i] both belong to pool interval i+1.
+    """
     return assign_slots(fill_unused(planned), current_raw)
+
+
+def plan_structure(intervals: Sequence[Optional[Interval]]) -> Tuple[int, ...]:
+    """Shape of a schedule: start minutes of the used intervals, sorted (since 1.0.6).
+
+    1-minute fillers and zero-length intervals count as unused. Two schedules with
+    the same structure differ only in their end times (= runtime, handled by the
+    runtime threshold). A different number of used intervals or different start
+    times is a structure change. The slot order does not matter (option A).
+    """
+    return tuple(sorted(iv[0] for iv in normalize_active(intervals) if iv is not None and length(iv)))
+
+
+def schedule_matches(
+    active: Sequence[Optional[Interval]],
+    speeds: Sequence[Optional[str]],
+    planned: Sequence[Interval],
+    speed: Optional[str],
+) -> bool:
+    """Planned == active slot by slot (times and, for used slots, speed).
+
+    `planned` is in pool slot order (`schedule_for_pool`). Unused slots (zero-length
+    or 1-minute filler on the pool) match an unused planned slot whatever their speed.
+    """
+    act = normalize_active(active)
+    plan = normalize_active(planned)
+    if len(act) != len(plan):
+        return False
+    for idx, (a, p) in enumerate(zip(act, plan)):
+        if a is None or p is None:
+            return False
+        if length(p) == 0:
+            if length(a) != 0:
+                return False
+            continue
+        if tuple(a) != tuple(p):
+            return False
+        if speed is not None and (idx >= len(speeds) or speeds[idx] != speed):
+            return False
+    return True
 
 
 def validate_schedule(intervals: Sequence[Optional[Interval]]) -> List[str]:
@@ -394,7 +451,10 @@ class LogicConfig:
     heat_target_c: float = 31.0
     heat_min_switch_min: int = 15
     winter_runtime: int = 240
-    winter_night_start: int = 22 * 60
+    winter_night_start: int = 1 * 60
+    winter_night_pause: int = 120
+    winter_day_start: int = 13 * 60
+    winter_day_length: int = 60
     frost_temp_c: float = 2.0
     extreme_frost_temp_c: float = -10.0
     frost_hysteresis_c: float = 1.0
@@ -420,7 +480,10 @@ class LogicInputs:
     pump_running: Optional[bool] = None
     pool_available: bool = True
     last_threshold_rewrite_day: Optional[str] = None
+    last_structure_rewrite_day: Optional[str] = None
     force_schedule: bool = False
+    # interval times as the pool reports them (None = unknown); default: from active_schedule
+    active_raw: Optional[Sequence[Tuple[Optional[int], Optional[int]]]] = None
 
 
 @dataclass
@@ -430,10 +493,11 @@ class Decision:
     mode: Optional[str] = None  # desired pump mode, None = don't touch
     switch: Optional[bool] = None  # desired pump switch, None = don't touch
     speed: Optional[str] = None  # desired manual speed, None = don't touch
-    schedule: Optional[List[Interval]] = None  # desired 3 intervals, None = don't touch
+    schedule: Optional[List[Interval]] = None  # 3 intervals to write in pool slot order (fillers), None = don't touch
     schedule_speed: Optional[str] = None
     schedule_reason: str = ""
     schedule_by_threshold: bool = False
+    schedule_by_structure: bool = False  # rewrite because the plan's structure changed (once per day, 1.0.6)
     schedule_repair: bool = False  # rewrite because the pool's schedule is invalid
     heat_target: Optional[float] = None
     frost_level: str = FROST_NONE
@@ -444,6 +508,8 @@ class Decision:
     max_runtime_reached: bool = False
     frost_overrides_hold: bool = False
     schedule_problems: List[str] = field(default_factory=list)
+    planned_speed: Optional[str] = None  # speed of the season's planned schedule
+    schedule_matches: bool = False  # planned == active, slot by slot (1.0.6)
 
 
 # ---------------------------------------------------------------------------
@@ -510,14 +576,67 @@ def build_summer_schedule(cfg: LogicConfig, target: int, notes: Optional[List[st
     return _merge_noted(blocks, notes)
 
 
-def build_winter_schedule(cfg: LogicConfig, notes: Optional[List[str]] = None) -> List[Interval]:
-    """Night block of the winter runtime only (refill windows are summer-only).
+MIN_NIGHT_PAUSE = 120  # minutes between the two winter night blocks (user request 2026-12-10)
+MIN_BLOCK = FILLER_LEN + 1  # a used block must be longer than a filler, or it reads back as "unused"
 
-    A night block crossing midnight is split (default 22:00–23:59 + 00:00–02:00).
+
+def build_winter_schedule(cfg: LogicConfig, notes: Optional[List[str]] = None) -> List[Interval]:
+    """Normal winter (not frost): two night blocks with a pause + one day block (since 1.0.6).
+
+    day = min(day block length, winter runtime); night = winter runtime − day, split
+    evenly between two night blocks (the first gets the odd minute). Block 1 starts at
+    the night start, block 2 after the pause (min. 120 min). Default 240 min:
+    01:00–02:30, 04:30–06:00, 13:00–14:00. Refill windows are summer-only.
+
+    No block crosses midnight. Rule: a night block that would cross midnight starts at
+    00:00 instead (moved later, so the pause only gets longer); the day block is moved
+    to end at 23:59. Every shift is noted. A day block shorter than 2 min is added to
+    the night, and a night share shorter than 2 × 2 min is added to the day block (a
+    1-minute interval would read back as "unused"). Blocks that overlap are merged
+    (`merge_blocks_info`, noted).
     """
-    night = max(0, min(DAY - 1, int(cfg.winter_runtime)))
-    blocks = [(cfg.winter_night_start, (cfg.winter_night_start + night) % DAY)] if night else []
-    return _merge_noted(blocks, notes)
+    total = max(0, min(DAY - 1, int(cfg.winter_runtime)))
+    day_len = max(0, min(int(cfg.winter_day_length), total))
+    if day_len < MIN_BLOCK:
+        day_len = 0
+    night = total - day_len
+    pause = max(MIN_NIGHT_PAUSE, int(cfg.winter_night_pause))
+    found: List[str] = []
+
+    def no_crossing(start: int, size: int, what: str, to_end: bool = False) -> int:
+        start %= DAY
+        if size == 0 or start + size <= LAST_MINUTE:
+            return start
+        new = max(0, LAST_MINUTE - size) if to_end else 0
+        found.append(f"{what} {fmt_time(start)[:5]} would cross midnight → starts {fmt_time(new)[:5]}")
+        return new
+
+    blocks: List[Interval] = []
+    if 0 < night < 2 * MIN_BLOCK:
+        # too short for two night blocks: add it to the day block, or run one short night block
+        found.append("night runtime too short for two blocks")
+        if day_len:
+            day_len, night = day_len + night, 0
+        else:
+            night = max(night, MIN_BLOCK)
+            s1 = no_crossing(cfg.winter_night_start, night, "night block")
+            blocks.append((s1, min(LAST_MINUTE, s1 + night)))
+            night = 0
+    if night:
+        b1, b2 = night - night // 2, night // 2
+        s1 = no_crossing(cfg.winter_night_start, b1, "night block 1")
+        s2 = no_crossing(s1 + b1 + pause, b2, "night block 2")
+        blocks += [(s1, min(LAST_MINUTE, s1 + b1)), (s2, min(LAST_MINUTE, s2 + b2))]
+    if day_len:
+        sd = no_crossing(cfg.winter_day_start, day_len, "day block", to_end=True)
+        blocks.append((sd, min(LAST_MINUTE, sd + day_len)))
+    used = [b for b in blocks if length(b)]
+    if any(any(a < d and c < b for a, b in _segments(used[i]) for c, d in _segments(used[j]))
+           for i in range(len(used)) for j in range(i + 1, len(used))):
+        found.append("winter blocks overlap → merged")
+    if notes is not None:
+        notes.extend(found)
+    return _merge_noted(used, notes)
 
 
 def _merge_noted(blocks: Sequence[Interval], notes: Optional[List[str]]) -> List[Interval]:
@@ -529,30 +648,34 @@ def _merge_noted(blocks: Sequence[Interval], notes: Optional[List[str]]) -> List
 
 def schedule_rewrite_reason(
     inputs: LogicInputs, cfg: LogicConfig, desired: List[Interval], speed: str
-) -> Tuple[str, bool, List[str]]:
-    """Return (reason, by_threshold, problems). Empty reason = keep the active schedule.
+) -> Tuple[str, bool, List[str], bool]:
+    """Return (reason, by_threshold, problems, by_structure). Empty reason = keep the active schedule.
 
-    The refill-window coverage check applies in summer only; in winter the
-    schedule is just the night block.
+    Order: season/state change, invalid pool schedule, wrong speed, missing refill
+    window (summer only), plan structure change (once per day, since 1.0.6: number
+    of used intervals or start times differ, `plan_structure`), runtime threshold
+    (once per day).
     """
     active = list(inputs.active_schedule)
     problems = validate_schedule(active)
     if inputs.force_schedule:
-        return "season/state change", False, problems
+        return "season/state change", False, problems, False
     if problems:
-        return "invalid schedule on the pool: " + "; ".join(problems), False, problems
+        return "invalid schedule on the pool: " + "; ".join(problems), False, problems, False
     for idx, iv in enumerate(active):
         if iv is not None and length(iv) and inputs.active_speeds[idx] not in (None, speed):
-            return f"interval {idx + 1} speed {inputs.active_speeds[idx]} ≠ {speed}", False, problems
+            return f"interval {idx + 1} speed {inputs.active_speeds[idx]} ≠ {speed}", False, problems, False
     for win in (_refill_windows(cfg) if inputs.season == "summer" else []):
         if not any(iv is not None and covers(iv, win) for iv in active):
-            return f"refill window {fmt_time(win[0])[:5]}–{fmt_time(win[1])[:5]} not in the schedule", False, problems
+            return (f"refill window {fmt_time(win[0])[:5]}–{fmt_time(win[1])[:5]} not in the schedule",
+                    False, problems, False)
+    today = inputs.now.date().isoformat()
+    if plan_structure(active) != plan_structure(desired) and inputs.last_structure_rewrite_day != today:
+        return "plan structure differs from the pool schedule (used intervals or start times)", False, problems, True
     diff = total_minutes(desired) - total_minutes(active)
-    if abs(diff) > cfg.schedule_threshold:
-        today = inputs.now.date().isoformat()
-        if inputs.last_threshold_rewrite_day != today:
-            return f"runtime differs by {diff:+d} min (> {cfg.schedule_threshold})", True, problems
-    return "", False, problems
+    if abs(diff) > cfg.schedule_threshold and inputs.last_threshold_rewrite_day != today:
+        return f"runtime differs by {diff:+d} min (> {cfg.schedule_threshold})", True, problems, False
+    return "", False, problems, False
 
 
 def schedule_write_allowed(
@@ -600,6 +723,14 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
     planned = build_summer_schedule(cfg, target, plan_notes) if summer else build_winter_schedule(cfg, plan_notes)
     plan_txt = f" ({'; '.join(plan_notes)})" if plan_notes else ""
     schedule_problems = validate_schedule(list(inputs.active_schedule))
+    planned_speed = "medium" if summer else "slow"
+    # planned schedule in pool slot order (fillers for unused slots, fewest writes; 1.0.6 option A)
+    raw = inputs.active_raw
+    if raw is None:
+        raw = [tuple(iv) if iv is not None else (None, None) for iv in inputs.active_schedule]
+    slots = schedule_for_pool(planned, raw)
+    planned_slots = [iv if iv is not None else UNUSED for iv in normalize_active(slots)]
+    matches = schedule_matches(list(inputs.active_schedule), list(inputs.active_speeds), slots, planned_speed)
     temp_txt = "no valid source" if inputs.outdoor_temp is None else f"{inputs.outdoor_temp:.1f} °C"
 
     def base(**kwargs) -> Decision:
@@ -607,8 +738,10 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
         return Decision(
             frost_level=level,
             target_runtime=target,
-            planned_schedule=planned,
+            planned_schedule=planned_slots,
             schedule_problems=schedule_problems,
+            planned_speed=planned_speed,
+            schedule_matches=matches,
             **kwargs,
         )
 
@@ -658,7 +791,7 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
                 heat_changed_at=inputs.now if inputs.heat_active else inputs.heat_changed_at,
             )
         heat, heat_at = next_heat_state(inputs, cfg, allowed=True)
-        reason, by_threshold, _ = schedule_rewrite_reason(inputs, cfg, planned, "medium")
+        reason, by_threshold, _, by_structure = schedule_rewrite_reason(inputs, cfg, planned, "medium")
         in_interval = any(contains(iv, minute) for iv in planned)
         if heat:
             status = STATUS_SUMMER_HEATING
@@ -680,20 +813,22 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
         )
         d.heat_changed_at = heat_at
         if reason:
-            d.schedule, d.schedule_speed = planned, "medium"
+            d.schedule, d.schedule_speed = slots, "medium"
             d.schedule_reason, d.schedule_by_threshold = reason, by_threshold
+            d.schedule_by_structure = by_structure
             d.schedule_repair = bool(schedule_problems)
         return d
 
     # 3b. Winter normal
-    reason, by_threshold, _ = schedule_rewrite_reason(inputs, cfg, planned, "slow")
+    reason, by_threshold, _, by_structure = schedule_rewrite_reason(inputs, cfg, planned, "slow")
     d = base(
         status=unavailable_status or STATUS_WINTER_NORMAL,
-        reason=f"winter: outdoor {temp_txt}, {target} min at night (no refill windows in winter){plan_txt}",
+        reason=f"winter: outdoor {temp_txt}, {target} min in 2 night blocks + day block (no refill windows in winter){plan_txt}",
         mode="auto",
     )
     if reason:
-        d.schedule, d.schedule_speed = planned, "slow"
+        d.schedule, d.schedule_speed = slots, "slow"
         d.schedule_reason, d.schedule_by_threshold = reason, by_threshold
+        d.schedule_by_structure = by_structure
         d.schedule_repair = bool(schedule_problems)
     return d

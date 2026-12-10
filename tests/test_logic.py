@@ -164,17 +164,17 @@ def test_heating_disabled_or_max_runtime_blocks_heat():
 
 
 # --- winter -------------------------------------------------------------------
-def test_winter_schedule_night_block_only():
+def test_winter_schedule_night_blocks_and_day_block():
     sched = L.build_winter_schedule(CFG)
-    # 22:00–23:59 + 00:00–02:00 (split at midnight, 1.0.5), no refill windows
-    assert [iv for iv in sched if L.length(iv)] == [(0, 120), (1320, 1439)]
+    # 1.0.6: 01:00–02:30, 04:30–06:00 (2 h pause), 13:00–14:00; no refill windows
+    assert sched == [(60, 150), (270, 360), (780, 840)]
     assert L.validate_schedule(sched) == []
 
 
 def test_winter_planned_schedule_has_no_refill_windows():
     d = L.decide(inputs(season="winter", outdoor_temp=5.0), CFG)
-    assert [iv for iv in d.planned_schedule if L.length(iv)] == [(0, 120), (1320, 1439)]
-    assert "split" in d.reason
+    assert sorted(iv for iv in d.planned_schedule if L.length(iv)) == [(60, 150), (270, 360), (780, 840)]
+    assert "2 night blocks" in d.reason
     for win in CFG.refill_windows:
         assert not any(L.covers(iv, win) for iv in d.planned_schedule)
 
@@ -191,7 +191,12 @@ def test_winter_old_schedule_with_refill_windows_rewritten_by_threshold():
     inp = with_active(inputs(season="winter", outdoor_temp=5.0, runtime_today=0.0), active, "slow")
     cfg = L.LogicConfig(schedule_threshold=30, winter_runtime=360)
     d = L.decide(inp, cfg)
-    assert d.schedule == L.build_winter_schedule(cfg) and d.schedule_by_threshold
+    # 1.0.6: the structure check comes first (start times differ) …
+    assert sorted(d.schedule) == sorted(L.build_winter_schedule(cfg)) and d.schedule_by_structure
+    # … and after today's structure rewrite the runtime threshold still applies
+    inp.last_structure_rewrite_day = inp.now.date().isoformat()
+    d = L.decide(inp, cfg)
+    assert sorted(d.schedule) == sorted(L.build_winter_schedule(cfg)) and d.schedule_by_threshold
 
 
 def test_summer_schedule_unchanged_with_refill_windows():
@@ -419,9 +424,14 @@ def test_safe_write_order_unknown_time():
 LIVE_0610_RAW = [(_hm("22:00"), None), (_hm("00:00"), _hm("00:00")), (_hm("00:00"), _hm("11:00"))]
 
 
-def test_winter_default_split_at_midnight():
-    assert L.build_winter_schedule(CFG) == [(0, 120), (1320, 1439), L.UNUSED]
-    assert L.fill_unused(L.build_winter_schedule(CFG)) == [(0, 120), (1320, 1439), (120, 121)]
+def test_winter_night_block_never_crosses_midnight():
+    # 1.0.6 rule: a night block that would cross midnight starts at 00:00 instead (noted)
+    notes = []
+    cfg = L.LogicConfig(winter_night_start=22 * 60, winter_day_length=0)
+    sched = L.build_winter_schedule(cfg, notes)
+    assert sched == [(0, 120), (240, 360), L.UNUSED]
+    assert any("cross midnight" in n for n in notes)
+    assert L.fill_unused(sched) == [(0, 120), (240, 360), (120, 121)]
 
 
 def test_summer_block_crossing_midnight_is_split():
@@ -451,10 +461,14 @@ def test_unused_representation_read_back():
     assert L.normalize_active([None, (0, 0), (0, 660)]) == [None, L.UNUSED, (0, 660)]
     active = L.normalize_active([(1320, 1439), (0, 120), (120, 121)])
     assert L.total_minutes(active) == 239 and L.validate_schedule(active) == []
-    # written winter schedule read back → no rewrite reason
-    inp = with_active(inputs(season="winter", outdoor_temp=5.0), active, "slow")
-    d = L.decide(inp, CFG)
-    assert d.schedule is None and d.schedule_problems == []
+    # written winter schedule (no day block → one unused slot) read back → no rewrite reason
+    cfg = L.LogicConfig(winter_day_length=0)
+    raw = [(60, 180), (300, 420), (180, 181)]
+    inp = with_active(inputs(season="winter", outdoor_temp=5.0), L.normalize_active(raw), "slow")
+    inp.active_raw = raw
+    d = L.decide(inp, cfg)
+    assert d.schedule is None and d.schedule_problems == [] and d.schedule_matches
+    assert d.planned_schedule == [(60, 180), (300, 420), L.UNUSED]
 
 
 def test_live_2026_12_10_schedule_is_repaired():
@@ -466,10 +480,10 @@ def test_live_2026_12_10_schedule_is_repaired():
     assert d.schedule_problems == ["interval 1 has an unknown/invalid time"]
     assert d.schedule is not None and d.schedule_repair and "invalid schedule" in d.schedule_reason
     new = L.schedule_for_pool(d.schedule, LIVE_0610_RAW)
-    assert sorted(new) == [(0, 120), (120, 121), (1320, 1439)]
-    assert new[0] == (1320, 1439)  # slot 1 keeps its start 22:00: fewest writes
+    assert sorted(new) == [(60, 150), (270, 360), (780, 840)]
+    assert new == d.schedule  # the decision already carries the pool slot order (1.0.6)
     steps = L.plan_schedule_writes(current, new, LIVE_0610_RAW)
-    assert steps is not None and len(steps) <= 5
+    assert steps is not None and len(steps) <= 6
     state = [list(iv) for iv in LIVE_0610_RAW]
     prev = _strict_problems([None if None in iv else tuple(iv) for iv in state])
     for slot, fld, minutes in steps:
@@ -505,3 +519,133 @@ def test_repair_allowed_once_then_no_loop():
     # season/state change still writes; next day everything is allowed again
     assert L.schedule_write_allowed(today, today, today, True, True) == (True, False)
     assert L.schedule_write_allowed("2026-12-11", today, today, False, True) == (True, False)
+
+
+# ---------------------------------------------------------------------------
+# 1.0.6: planned schedule in pool slot order (option A), new winter schedule,
+# structure-change rewrite
+# ---------------------------------------------------------------------------
+# Pool at 08:30 on 2026-12-10 (v1.0.5 result): 1 = 22:00-23:59, 2 = 00:00-02:00, 3 = 02:00-02:01
+LIVE_0830_RAW = [(_hm("22:00"), _hm("23:59")), (_hm("00:00"), _hm("02:00")), (_hm("02:00"), _hm("02:01"))]
+
+
+def _winter_live(raw, **kw):
+    current = [(a, b) if a is not None and b is not None else None for a, b in raw]
+    inp = with_active(inputs(season="winter", outdoor_temp=5.0, now=datetime(2026, 12, 10, 10, 30), **kw),
+                      L.normalize_active(current), "slow")
+    inp.active_raw = raw
+    return inp
+
+
+def test_planned_schedule_uses_the_written_slot_order():
+    d = L.decide(_winter_live(LIVE_0830_RAW), CFG)
+    # same total runtime (239 vs 240 min), different structure → one rewrite
+    assert d.schedule is not None and d.schedule_by_structure and not d.schedule_by_threshold
+    assert sorted(d.schedule) == [(60, 150), (270, 360), (780, 840)]
+    # planned_schedule[i] is the plan for pool interval i+1 = exactly what is written
+    assert d.planned_schedule == d.schedule
+    assert not d.schedule_matches
+    current = [tuple(iv) for iv in LIVE_0830_RAW]
+    steps = L.plan_schedule_writes(current, d.schedule, LIVE_0830_RAW)
+    assert steps is not None  # reachable without an invalid intermediate state
+    state = [list(iv) for iv in LIVE_0830_RAW]
+    prev = _strict_problems([tuple(iv) for iv in state])
+    for slot, fld, minutes in steps:
+        state[slot][0 if fld == "start" else 1] = minutes
+        now_p = _strict_problems([tuple(iv) for iv in state])
+        assert now_p <= prev
+        prev = now_p
+    # after the write: planned and active slot by slot equal, no further rewrite (no loop)
+    d2 = L.decide(_winter_live([tuple(iv) for iv in state]), CFG)
+    assert d2.schedule is None and d2.schedule_matches
+    assert d2.planned_schedule == [tuple(iv) for iv in state]
+
+
+def test_planned_slot_order_is_stable_when_pool_matches():
+    raw = [(780, 840), (60, 150), (270, 360)]  # not "earliest → interval 1": kept as is
+    d = L.decide(_winter_live(raw), CFG)
+    assert d.schedule is None and d.schedule_matches and d.planned_schedule == raw
+
+
+def test_schedule_matches_slot_by_slot_and_speed():
+    plan = [(60, 150), (270, 360), (150, 151)]
+    assert L.schedule_matches([(60, 150), (270, 360), L.UNUSED], ["slow", "slow", "medium"], plan, "slow")
+    assert L.schedule_matches([(60, 150), (270, 360), (360, 361)], ["slow", "slow", None], plan, "slow")
+    assert not L.schedule_matches([(270, 360), (60, 150), L.UNUSED], ["slow"] * 3, plan, "slow")  # other slots
+    assert not L.schedule_matches([(60, 150), (270, 360), L.UNUSED], ["slow", "medium", "slow"], plan, "slow")
+    assert not L.schedule_matches([(60, 150), None, L.UNUSED], ["slow"] * 3, plan, "slow")
+    assert not L.schedule_matches([(60, 150), (270, 360), (400, 500)], ["slow"] * 3, plan, "slow")
+
+
+def test_summer_planned_schedule_uses_slot_order_with_filler():
+    planned = L.build_summer_schedule(CFG, 450)
+    raw = [(1080, 1110), (540, 960), (960, 961)]
+    inp = with_active(inputs(), L.normalize_active(raw), "medium")
+    inp.active_raw = raw
+    d = L.decide(inp, CFG)
+    assert sorted(iv for iv in planned if L.length(iv)) == [(540, 960), (1080, 1110)]
+    assert d.schedule is None and d.schedule_matches
+    assert d.planned_schedule == [(1080, 1110), (540, 960), L.UNUSED]
+
+
+@pytest.mark.parametrize(
+    "runtime,expected",
+    [
+        (240, [(60, 150), (270, 360), (780, 840)]),
+        (180, [(60, 120), (240, 300), (780, 840)]),  # night 120 → 2 × 60
+        (300, [(60, 180), (300, 420), (780, 840)]),  # night 240 → 2 × 120
+        (301, [(60, 181), (301, 421), (780, 840)]),  # odd minute goes to block 1
+    ],
+)
+def test_winter_runtime_split(runtime, expected):
+    sched = L.build_winter_schedule(L.LogicConfig(winter_runtime=runtime))
+    assert sched == expected
+    assert L.total_minutes(sched) == runtime
+
+
+def test_winter_minimum_pause_and_options():
+    # a pause below 120 min is raised to 120
+    sched = L.build_winter_schedule(L.LogicConfig(winter_night_pause=30))
+    assert sched == [(60, 150), (270, 360), (780, 840)]
+    sched = L.build_winter_schedule(L.LogicConfig(winter_night_pause=180, winter_night_start=0,
+                                                  winter_day_start=12 * 60, winter_day_length=90))
+    assert sched == [(0, 75), (255, 330), (720, 810)]  # night 150 → 75 + 75, pause 180
+
+
+def test_winter_blocks_never_cross_midnight():
+    for start in range(0, 1440, 30):
+        for day_start in (0, 720, 1400):
+            for runtime in (60, 240, 600, 1000):
+                notes = []
+                cfg = L.LogicConfig(winter_runtime=runtime, winter_night_start=start, winter_day_start=day_start)
+                sched = L.build_winter_schedule(cfg, notes)
+                assert all(iv[0] <= iv[1] for iv in sched), (cfg, sched)
+                assert L.validate_schedule(sched) == [], (cfg, sched)
+                used = [iv for iv in sched if L.length(iv)]
+                assert all(L.length(iv) > L.FILLER_LEN for iv in used), (cfg, sched)
+    notes = []
+    sched = L.build_winter_schedule(L.LogicConfig(winter_day_start=23 * 60 + 30), notes)
+    assert (1379, 1439) in sched and any("day block" in n for n in notes)
+
+
+def test_winter_short_runtime():
+    # night share too short for two blocks → added to the day block
+    notes = []
+    sched = L.build_winter_schedule(L.LogicConfig(winter_runtime=62), notes)
+    assert [iv for iv in sched if L.length(iv)] == [(780, 842)] and notes
+    assert L.build_winter_schedule(L.LogicConfig(winter_runtime=0)) == [L.UNUSED] * 3
+
+
+def test_structure_rewrite_once_per_day():
+    today = "2026-12-10"
+    d = L.decide(_winter_live(LIVE_0830_RAW, last_structure_rewrite_day=today), CFG)
+    assert d.schedule is None  # already rewritten today → kept (no loop)
+    # same structure, only end times differ within the threshold → no rewrite
+    raw = [(60, 160), (270, 350), (780, 840)]
+    d = L.decide(_winter_live(raw), CFG)
+    assert d.schedule is None and not d.schedule_matches
+    assert L.plan_structure(L.normalize_active(raw)) == L.plan_structure(L.build_winter_schedule(CFG))
+    # different start time → structure change
+    assert L.plan_structure([(60, 150), (280, 360), (780, 840)]) != L.plan_structure(raw)
+    # slot order alone is not a structure change (option A)
+    assert L.plan_structure([(780, 840), (60, 150), (270, 360)]) == L.plan_structure(L.build_winter_schedule(CFG))

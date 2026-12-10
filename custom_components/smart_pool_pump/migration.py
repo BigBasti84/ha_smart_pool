@@ -1,4 +1,5 @@
-"""Config entry migrations (v1 0.x -> v2 1.0.0, v2.1 -> v2.2 entity IDs, v2.2 -> v2.3 interval mapping).
+"""Config entry migrations (v1 0.x -> v2 1.0.0, v2.1 -> v2.2 entity IDs, v2.2 -> v2.3 interval mapping,
+v2.3 -> v2.4 winter night start).
 
 No Home Assistant imports."""
 
@@ -27,6 +28,7 @@ from .const import (
     CONF_SOLAR_EXCESS_SENSOR,
     CONF_SUMMER_MAX_RUNTIME_MIN,
     CONF_SUMMER_MIN_RUNTIME_MIN,
+    CONF_WINTER_NIGHT_START,
     CONF_WINTER_RUNTIME_MIN,
     DEFAULTS,
     ENTITY_IDS,
@@ -88,6 +90,22 @@ def migrate_v1_data(old: dict[str, Any]) -> dict[str, Any]:
     # manual speed select (default select.pool_pumpendrehzahl) - not migrated.
     new, _ = fix_swapped_intervals(new)
     return new
+
+
+def migrate_winter_night_start(data: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """1.0.6: winter night start 22:00 (old default, one night block) -> 01:00 (new default).
+
+    Until 1.0.5 the winter schedule was one night block from 22:00. Since 1.0.6 it is
+    two night blocks from the night start plus a day block; the new default night
+    start is 01:00. Only the old default value 22:00 is changed; any other value the
+    user set is kept. Returns (new data, changed).
+    """
+    new = dict(data)
+    value = str(new.get(CONF_WINTER_NIGHT_START) or "").strip()
+    if value in ("22:00", "22:00:00"):
+        new[CONF_WINTER_NIGHT_START] = DEFAULTS[CONF_WINTER_NIGHT_START]
+        return new, True
+    return new, False
 
 
 def _is_end_entity(entity_id: str) -> bool:

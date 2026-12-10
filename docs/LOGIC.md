@@ -54,9 +54,21 @@ If no source is valid, the integration treats it as frost and sends a high-prior
 
 ## Winter
 
-- Only a night block of the winter runtime (240 min) starting at 22:00. Mode `auto`, interval speeds `slow`.
-  Since v1.0.5 it is split at midnight: 22:00–23:59 + 00:00–02:00 (239 min; the minute 23:59–24:00 cannot be
-  written). The third interval is unused (1-minute filler 02:00–02:01).
+- Since v1.0.6 (user request 2026-12-10): **two night blocks with a pause plus one short day block**. Mode `auto`,
+  interval speeds `slow`. Default with 240 min: **01:00–02:30, 04:30–06:00, 13:00–14:00**.
+  - day block = min(`winter_day_length_minutes`, winter runtime), starting at `winter_day_start` (13:00, 60 min);
+  - night runtime = winter runtime − day block, split evenly between the two night blocks (block 1 gets the odd minute);
+  - night block 1 starts at `winter_night_start` (01:00), night block 2 starts `winter_night_pause_minutes`
+    (120, minimum 120) after the end of block 1.
+  - **No block crosses midnight.** A night block that would cross midnight starts at 00:00 instead (moved later, so
+    the pause only gets longer); a day block that would cross midnight is moved to end at 23:59. Each shift is named
+    in the status `reason`.
+  - A day block shorter than 2 min is added to the night; a night share shorter than 2 × 2 min is added to the day block
+    (a 1-minute interval reads back as "unused"). Blocks that overlap (unusual options) are merged and noted.
+  - Examples: 180 min → 01:00–02:00, 04:00–05:00, 13:00–14:00; 300 min → 01:00–03:00, 05:00–07:00, 13:00–14:00.
+- Until v1.0.5 the winter schedule was one night block from 22:00 (22:00–23:59 + 00:00–02:00). The config entry
+  migration to minor version 4 (1.0.6) changes a stored night start of 22:00 (the old default) to 01:00; any other
+  value is kept.
 - **No refill windows in winter** (since v1.0.4): the refill windows are only needed in summer.
 - Frost protection is unchanged (see above).
 
@@ -81,6 +93,14 @@ The Vistapool integration (HA core, `aioaquarite`) has no enable/disable flag pe
    status attributes `active_schedule`/`planned_schedule` show `unused`). An interval crossing midnight is reported
    as a schedule problem ("interval N crosses midnight").
 4. **Slot order:** the intervals are assigned to the slots so that the fewest times change and a safe write order exists.
+   The order is **not** always "earliest → interval 1": the pool rejects every intermediate state with an overlap, an
+   interval crossing midnight or a zero-length interval, so with single-field writes the order of the intervals along
+   the day can never change (e.g. pool 1 = 22:00–23:59, 2 = 00:00–02:00, 3 = 02:00–02:01 → the 1.0.6 winter plan is
+   written as 1 = 13:00–14:00, 2 = 01:00–02:30, 3 = 04:30–06:00). User decision 2026-12-10 ("option A").
+5. **Same numbering (1.0.6):** the status attribute `planned_schedule` is reported in the slot order that is (or would be)
+   written, so `planned_schedule[i]` and `active_schedule[i]` both belong to pool interval i+1. `schedule_matches`
+   (bool) is true when they are equal slot by slot: same times and, for used slots, the season's speed (summer
+   `medium`, winter `slow`); an unused/filler slot matches an unused planned slot whatever its speed.
 
 ## When the schedule is rewritten
 
@@ -94,7 +114,11 @@ Only when one of these is true (otherwise the pool schedule is left alone):
    schedule write that day (no loop). An `unknown` interval time is overwritten (it is not treated as unavailable).
 3. A used interval has the wrong speed for the season (for example the winter schedule is still active in summer).
 4. Summer only: a refill window is not covered by the schedule (for example after the windows were changed in the options).
-5. The total runtime differs by more than the threshold (60 min). This rewrite happens at most once per day.
+5. **Structure change (1.0.6):** the plan's structure differs from the pool schedule – a different number of used
+   intervals or different start times (`logic.plan_structure`; the slot order and the end times do not count). This
+   rewrite happens at most once per day (stored as `last_structure_rewrite_day`), like a state change but without a loop.
+   Example: the 1.0.5 winter schedule 22:00–23:59 + 00:00–02:00 has the same runtime as the 1.0.6 plan but another structure.
+6. The total runtime differs by more than the threshold (60 min). This rewrite happens at most once per day.
 
 A rewrite writes only the values that differ, as one batch, and then verifies it (see below).
 
@@ -185,7 +209,10 @@ The same entries go to the HA logbook on `sensor.smart_pool_status`.
 | `heat_min_switch_minutes` | 15 | |
 | `pool_temp_settle_minutes` | 5 | |
 | `winter_runtime_minutes` | 240 | |
-| `winter_night_start` | 22:00 | |
+| `winter_night_start` | 01:00 | start of night block 1 (22:00 until 1.0.5, migrated) |
+| `winter_night_pause_minutes` | 120 | pause between the night blocks, minimum 120 |
+| `winter_day_start` | 13:00 | start of the day block |
+| `winter_day_length_minutes` | 60 | day block length, 0 = no day block |
 | `frost_temp_c` / `extreme_frost_temp_c` / `frost_hysteresis_c` | 2.0 / −10.0 / 1.0 | |
 | `pump_min_power_w` / `pump_verify_seconds` | 150 / 60 | |
 | `manual_hold_minutes` | 120 | |

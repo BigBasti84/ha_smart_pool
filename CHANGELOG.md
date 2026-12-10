@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.6] - 2026-12-10 – Winter schedule with two night blocks and a day block, same slot numbering for planned and active
+
+### Changed
+- **New winter schedule** (normal winter, not frost; user request 2026-12-10): two night blocks with at least 2 h pause plus one short day block. Default with 240 min: 01:00–02:30, 04:30–06:00, 13:00–14:00 (all `slow`). Night runtime = winter runtime − day block, split evenly between the two night blocks. No block crosses midnight: a night block that would starts at 00:00 instead, a day block that would ends at 23:59 (named in the status `reason`). Frost and extreme frost unchanged; summer unchanged.
+- **New options** (Winter step, en + de help text): `winter_night_pause_minutes` (120, minimum 120), `winter_day_start` (13:00), `winter_day_length_minutes` (60, 0 = no day block). `winter_night_start` is now the start of night block 1, default 01:00. Config entry migration (minor version 4): a stored night start of 22:00 (the old default) becomes 01:00; any other value is kept.
+- **Same numbering for planned and active** (user decision "option A", 2026-12-10): the safe write order and the fewest-writes slot assignment from 1.0.5 are kept, and `planned_schedule` is now reported in the slot order that is actually written, so `planned_schedule[i]` and `active_schedule[i]` both belong to pool interval i+1. The order is not always "earliest → interval 1": the pool rejects every invalid intermediate state, so the order of the intervals along the day cannot change with single writes.
+- **Structure change is a rewrite reason** (once per day, no loop): a different number of used intervals or different start times than on the pool, even if the total runtime is within the threshold. The 1.0.5 winter schedule (22:00–23:59 + 00:00–02:00) is therefore rewritten once to the new plan.
+- Slot assignment is cached (it ran only on writes before and now runs on every evaluation for `planned_schedule`).
+- `docs/LOGIC.md`: winter schedule, slot numbering, structure-change rewrite, options.
+
+### Added
+- `sensor.smart_pool_status` attribute `schedule_matches` (bool).
+- Unit tests: planned/active slot order in the live case and after the write, stable order, `schedule_matches`, new winter defaults, runtime split for 180/300/301 min, minimum pause, no block crossing midnight (option sweep), short runtimes, one structure rewrite per day, slot order is not a structure change, night-start migration (86 tests).
+
+### Dashboard notes
+- New attribute `schedule_matches` (bool) on `sensor.smart_pool_status`: true when `planned_schedule` and `active_schedule` are equal slot by slot (unused/filler slots ignore speed).
+- Changed meaning: `sensor.smart_pool_status` attribute `planned_schedule[i]` is now the plan for pool interval i+1 (same order as `active_schedule`), not sorted by time. In winter it shows three blocks, e.g. `13:00-14:00`, `01:00-02:30`, `04:30-06:00` (order = pool slot order).
+- Winter `reason` text now reads "... min in 2 night blocks + day block (no refill windows in winter)".
+- New options `winter_night_pause_minutes`, `winter_day_start`, `winter_day_length_minutes` (no entities).
+- No new, renamed or removed entities.
+
 ## [1.0.5] - 2026-12-10 – Split the night block at midnight, 1-minute fillers for unused intervals
 
 ### Fixed

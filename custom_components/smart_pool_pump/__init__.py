@@ -10,7 +10,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import CONFIG_MINOR_VERSION, CONFIG_VERSION, CURRENT_ENTITIES, DOMAIN, PLATFORMS
 from .controller import SmartPoolController
-from .migration import entity_id_renames, fix_swapped_intervals, migrate_v1_data
+from .migration import entity_id_renames, fix_swapped_intervals, migrate_v1_data, migrate_winter_night_start
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,7 +27,18 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(entry, minor_version=2)
     if entry.version == CONFIG_VERSION and entry.minor_version < 3:
         _fix_interval_mapping_1_0_2(hass, entry)
+    if entry.version == CONFIG_VERSION and entry.minor_version < 4:
+        _winter_night_start_1_0_6(hass, entry)
     return True
+
+
+def _winter_night_start_1_0_6(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Once: old default winter night start 22:00 -> new default 01:00 (data and options)."""
+    data, changed_data = migrate_winter_night_start(dict(entry.data))
+    options, changed_options = migrate_winter_night_start(dict(entry.options)) if entry.options else ({}, False)
+    if changed_data or changed_options:
+        _LOGGER.info("Smart Pool: winter night start 22:00 (old default) changed to 01:00 (1.0.6 winter schedule)")
+    hass.config_entries.async_update_entry(entry, data=data, options=options, minor_version=4)
 
 
 def _fix_interval_mapping_1_0_2(hass: HomeAssistant, entry: ConfigEntry) -> None:

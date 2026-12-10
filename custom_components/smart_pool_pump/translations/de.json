@@ -81,7 +81,10 @@
         "description": "Frostschutz ist in beiden Jahreszeiten aktiv.",
         "data": {
           "winter_runtime_minutes": "Winter: Laufzeit pro Tag",
-          "winter_night_start": "Winter: Start Nachtlauf",
+          "winter_night_start": "Winter: Start Nachtblock 1",
+          "winter_night_pause_minutes": "Pause zwischen den Nachtblöcken",
+          "winter_day_start": "Winter: Start Tagesblock",
+          "winter_day_length_minutes": "Winter: Länge Tagesblock",
           "frost_temp_c": "Frost unter",
           "extreme_frost_temp_c": "Starker Frost ab",
           "frost_hysteresis_c": "Frost-Hysterese",
@@ -89,7 +92,11 @@
           "pump_verify_seconds": "Zeit bis zur min. Leistung"
         },
         "data_description": {
-          "winter_runtime_minutes": "Nur nachts, an Mitternacht geteilt (der Pool akzeptiert keine Intervalle über Mitternacht, z. B. 22:00–23:59 + 00:00–02:00). Die Nachfüllfenster gelten nur im Sommer.",
+          "winter_runtime_minutes": "Normaler Winter (kein Frost): Laufzeit minus Tagesblock, gleichmäßig auf zwei Nachtblöcke verteilt, plus Tagesblock. Standard 240 min: 01:00–02:30, 04:30–06:00, 13:00–14:00. Kein Block läuft über Mitternacht (ein Nachtblock, der das täte, beginnt um 00:00, der Tagesblock endet dann um 23:59). Die Nachfüllfenster gelten nur im Sommer.",
+          "winter_night_start": "Start des ersten Nachtblocks. Standard 01:00.",
+          "winter_night_pause_minutes": "Pause zwischen dem Ende von Nachtblock 1 und dem Start von Nachtblock 2. Mindestens 120 min.",
+          "winter_day_start": "Start des kurzen Tagesblocks. Standard 13:00.",
+          "winter_day_length_minutes": "Anteil der Winterlaufzeit, der als Tagesblock läuft (Standard 60 min, 0 = kein Tagesblock).",
           "frost_temp_c": "manual + slow + an, dauerhaft.",
           "extreme_frost_temp_c": "manual + medium + an."
         }
@@ -198,7 +205,10 @@
         "description": "Frostschutz ist in beiden Jahreszeiten aktiv.",
         "data": {
           "winter_runtime_minutes": "Winter: Laufzeit pro Tag",
-          "winter_night_start": "Winter: Start Nachtlauf",
+          "winter_night_start": "Winter: Start Nachtblock 1",
+          "winter_night_pause_minutes": "Pause zwischen den Nachtblöcken",
+          "winter_day_start": "Winter: Start Tagesblock",
+          "winter_day_length_minutes": "Winter: Länge Tagesblock",
           "frost_temp_c": "Frost unter",
           "extreme_frost_temp_c": "Starker Frost ab",
           "frost_hysteresis_c": "Frost-Hysterese",
@@ -206,7 +216,11 @@
           "pump_verify_seconds": "Zeit bis zur min. Leistung"
         },
         "data_description": {
-          "winter_runtime_minutes": "Nur nachts, an Mitternacht geteilt (der Pool akzeptiert keine Intervalle über Mitternacht, z. B. 22:00–23:59 + 00:00–02:00). Die Nachfüllfenster gelten nur im Sommer.",
+          "winter_runtime_minutes": "Normaler Winter (kein Frost): Laufzeit minus Tagesblock, gleichmäßig auf zwei Nachtblöcke verteilt, plus Tagesblock. Standard 240 min: 01:00–02:30, 04:30–06:00, 13:00–14:00. Kein Block läuft über Mitternacht (ein Nachtblock, der das täte, beginnt um 00:00, der Tagesblock endet dann um 23:59). Die Nachfüllfenster gelten nur im Sommer.",
+          "winter_night_start": "Start des ersten Nachtblocks. Standard 01:00.",
+          "winter_night_pause_minutes": "Pause zwischen dem Ende von Nachtblock 1 und dem Start von Nachtblock 2. Mindestens 120 min.",
+          "winter_day_start": "Start des kurzen Tagesblocks. Standard 13:00.",
+          "winter_day_length_minutes": "Anteil der Winterlaufzeit, der als Tagesblock läuft (Standard 60 min, 0 = kein Tagesblock).",
           "frost_temp_c": "manual + slow + an, dauerhaft.",
           "extreme_frost_temp_c": "manual + medium + an."
         }

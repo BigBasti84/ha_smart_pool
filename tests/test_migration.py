@@ -90,3 +90,15 @@ def test_migration_v1_fixes_swapped_interval():
     new = M.migrate_v1_data(old)
     assert new[C.CONF_INTERVAL_STARTS[2]] == "time.pool_filtrationsintervall_3_start"
     assert new[C.CONF_INTERVAL_ENDS[2]] == "time.pool_filtrationsintervall_3_ende"
+
+
+def test_winter_night_start_old_default_moves_to_01_00():
+    # 1.0.6: the old default 22:00 (one night block) becomes the new default 01:00
+    for old in ("22:00", "22:00:00"):
+        new, changed = M.migrate_winter_night_start({C.CONF_WINTER_NIGHT_START: old, "x": 1})
+        assert changed and new[C.CONF_WINTER_NIGHT_START] == "01:00" and new["x"] == 1
+    # a value the user chose is kept; missing key is left alone (DEFAULTS apply)
+    for kept in ({C.CONF_WINTER_NIGHT_START: "23:00"}, {}):
+        new, changed = M.migrate_winter_night_start(kept)
+        assert not changed and new == kept
+    assert C.CONFIG_MINOR_VERSION == 4

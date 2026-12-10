@@ -69,6 +69,9 @@ from .const import (
     CONF_UPDATE_INTERVAL_MIN,
     CONF_VERIFY_SETTLE_S,
     CONF_VERIFY_TIMEOUT_MIN,
+    CONF_WINTER_DAY_LENGTH_MIN,
+    CONF_WINTER_DAY_START,
+    CONF_WINTER_NIGHT_PAUSE_MIN,
     CONF_WINTER_NIGHT_START,
     CONF_WINTER_RUNTIME_MIN,
     DEFAULT_SEASON,
@@ -144,6 +147,7 @@ class SmartPoolController:
         self.heat_changed_at: Optional[datetime] = None
         self.frost_level = L.FROST_NONE
         self.last_threshold_rewrite_day: Optional[str] = None
+        self.last_structure_rewrite_day: Optional[str] = None
         self.schedule_failed_day: Optional[str] = None
         self.schedule_repair_day: Optional[str] = None
         self.stats = UnavailabilityStats()
@@ -189,6 +193,9 @@ class SmartPoolController:
             heat_min_switch_min=int(c[CONF_HEAT_MIN_SWITCH_MIN]),
             winter_runtime=int(c[CONF_WINTER_RUNTIME_MIN]),
             winter_night_start=tm(CONF_WINTER_NIGHT_START),
+            winter_night_pause=int(c[CONF_WINTER_NIGHT_PAUSE_MIN]),
+            winter_day_start=tm(CONF_WINTER_DAY_START),
+            winter_day_length=int(c[CONF_WINTER_DAY_LENGTH_MIN]),
             frost_temp_c=float(c[CONF_FROST_TEMP_C]),
             extreme_frost_temp_c=float(c[CONF_EXTREME_FROST_TEMP_C]),
             frost_hysteresis_c=float(c[CONF_FROST_HYSTERESIS_C]),
@@ -266,6 +273,7 @@ class SmartPoolController:
         self.heat_changed_at = _parse_dt(data.get("heat_changed_at"))
         self.frost_level = data.get("frost_level") or L.FROST_NONE
         self.last_threshold_rewrite_day = data.get("last_threshold_rewrite_day")
+        self.last_structure_rewrite_day = data.get("last_structure_rewrite_day")
         self.schedule_failed_day = data.get("schedule_failed_day")
         self.schedule_repair_day = data.get("schedule_repair_day")
         self.stats = UnavailabilityStats(events=list(data.get("unavailability_events") or []))
@@ -287,6 +295,7 @@ class SmartPoolController:
             "heat_changed_at": _iso(self.heat_changed_at),
             "frost_level": self.frost_level,
             "last_threshold_rewrite_day": self.last_threshold_rewrite_day,
+            "last_structure_rewrite_day": self.last_structure_rewrite_day,
             "schedule_failed_day": self.schedule_failed_day,
             "schedule_repair_day": self.schedule_repair_day,
             "unavailability_events": self.stats.events,
@@ -626,7 +635,9 @@ class SmartPoolController:
             pump_running=None if running_val is None else running_val == "on",
             pool_available=pool_available,
             last_threshold_rewrite_day=self.last_threshold_rewrite_day,
+            last_structure_rewrite_day=self.last_structure_rewrite_day,
             force_schedule=self.force_schedule,
+            active_raw=self._raw_schedule(),
         )
         d = L.decide(inputs, cfg)
         prev_status = self.status
@@ -689,8 +700,8 @@ class SmartPoolController:
         """
         out: list[tuple[str, str, str]] = []
         if d.schedule is not None and d.schedule_speed:
-            # unused slots → 1-minute fillers, slot order with the fewest writes (1.0.5)
-            for i, (start, end) in enumerate(L.schedule_for_pool(d.schedule, self._raw_schedule())):
+            # already in pool slot order with 1-minute fillers (decide → schedule_for_pool, 1.0.5/1.0.6)
+            for i, (start, end) in enumerate(d.schedule):
                 out.append((self._e(CONF_INTERVAL_STARTS[i]), "time", L.fmt_time(start)))
                 out.append((self._e(CONF_INTERVAL_ENDS[i]), "time", L.fmt_time(end)))
             for i in range(len(d.schedule)):
@@ -845,6 +856,8 @@ class SmartPoolController:
             if any(e in batch for e in schedule_ents):
                 if d.schedule_by_threshold:
                     self.last_threshold_rewrite_day = today
+                if d.schedule_by_structure:
+                    self.last_structure_rewrite_day = today  # max. one structure rewrite per day, no loop
                 if d.schedule_repair or repair:
                     self.schedule_repair_day = today  # max. one repair attempt per day, no loop
                     self._log("schedule_repair", "", "", "",
@@ -1008,6 +1021,7 @@ class SmartPoolController:
             "actual_runtime": round(self.runtime_today, 1),
             "active_schedule": [fmt(iv, sp) for iv, sp in zip(schedule, speeds)],
             "planned_schedule": [fmt(iv) for iv in d.planned_schedule],
+            "schedule_matches": d.schedule_matches,
             "schedule_problems": d.schedule_problems,
             "next_schedule_change": _iso(next_change),
             "outdoor_temp": outdoor,

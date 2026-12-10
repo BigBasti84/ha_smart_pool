@@ -8,7 +8,8 @@ PLATFORMS = ["sensor", "binary_sensor", "select", "button", "switch"]
 CONFIG_VERSION = 2
 # Minor 2 (1.0.1): one-time rename of the 1.0.0 entity IDs to the documented ones.
 # Minor 3 (1.0.2): one-time fix of interval start/end entities mapped the wrong way round.
-CONFIG_MINOR_VERSION = 3
+# Minor 4 (1.0.6): winter night start 22:00 (old default, single night block) -> 01:00 (new default).
+CONFIG_MINOR_VERSION = 4
 
 DEVICE_NAME = "Smart Pool"
 
@@ -51,6 +52,9 @@ CONF_POOL_TEMP_SETTLE_MIN = "pool_temp_settle_minutes"
 # Winter / frost
 CONF_WINTER_RUNTIME_MIN = "winter_runtime_minutes"
 CONF_WINTER_NIGHT_START = "winter_night_start"
+CONF_WINTER_NIGHT_PAUSE_MIN = "winter_night_pause_minutes"
+CONF_WINTER_DAY_START = "winter_day_start"
+CONF_WINTER_DAY_LENGTH_MIN = "winter_day_length_minutes"
 CONF_FROST_TEMP_C = "frost_temp_c"
 CONF_EXTREME_FROST_TEMP_C = "extreme_frost_temp_c"
 CONF_FROST_HYSTERESIS_C = "frost_hysteresis_c"
@@ -102,7 +106,10 @@ DEFAULTS: dict[str, object] = {
     CONF_HEAT_MIN_SWITCH_MIN: 15,
     CONF_POOL_TEMP_SETTLE_MIN: 5,
     CONF_WINTER_RUNTIME_MIN: 240,
-    CONF_WINTER_NIGHT_START: "22:00",
+    CONF_WINTER_NIGHT_START: "01:00",
+    CONF_WINTER_NIGHT_PAUSE_MIN: 120,
+    CONF_WINTER_DAY_START: "13:00",
+    CONF_WINTER_DAY_LENGTH_MIN: 60,
     CONF_FROST_TEMP_C: 2.0,
     CONF_EXTREME_FROST_TEMP_C: -10.0,
     CONF_FROST_HYSTERESIS_C: 1.0,
