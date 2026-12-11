@@ -9,7 +9,7 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 - Released: 2026-12-11
 - Changes and entity changes: `CHANGELOG.md` → `## [1.0.10]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
-- Installed in HA: pending (v1.0.10)
+- Installed in HA (2026-12-11 19:21): OK – installed_version v1.0.10, one restart (about 19:17, integration loaded 19:18:44), Release and Validate workflows green (121 tests), no system log entries from smart_pool_pump. Dashboard notes: no entity changes; `sensor.smart_pool_status`, `sensor.smart_pool_decision_log`, `sensor.smart_pool_actual_runtime` (373.7), `binary_sensor.smart_pool_pump_verified_running` (off) are available. `switch.smart_pool_test_mode` off, `switch.smart_pool_detailed_log` on. **Values at install (outdoor not below 2.0 °C):** Netatmo `sensor.weather_station_netatmo_outdoor_temperatur` 2.0 °C (source in use, `outdoor_skipped` empty), garage 2.95 °C, status `winter_normal` (`frost_level` none, `outdoor_temp` 2.0), `select.pool_pumpenmodus` auto, `switch.pool_filtration_2` off. The frost level stored before this restart was already `none` (frost exit of 19:02 under v1.0.9), and 2.0 °C is not below the frost temp 2.0 °C, so there was no frost level to keep; the only startup log entry is `state: winter_normal` at 19:18:50 with Netatmo 2.0 °C – no entry caused by the fallback sensor, no write. **Not yet observable:** delayed exit ("frost exit in N min"), the fallback offset and the startup rule need the next frost entry (outdoor < 2.0 °C) and a restart during frost. P5 from v1.0.9 confirmed: the decision log kept its entries across this restart (entries from 18:47–19:05 still present).
 
 ## Code requests
 
