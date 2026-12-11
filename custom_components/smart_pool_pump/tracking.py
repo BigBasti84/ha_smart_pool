@@ -45,6 +45,22 @@ class OwnWrites:
             self._contexts[context_id] = now
         self._values.setdefault(entity_id, []).append((str(value), now))
 
+    def forget(self, entity_id: str, value: str, context_id: Optional[str], at: datetime) -> None:
+        """Remove one record again (1.0.8: the service call failed), so a failed write
+        does not hide a later real manual change to the same value. Earlier records of
+        the same value stay."""
+        if context_id and self._contexts.get(context_id) == at:
+            del self._contexts[context_id]
+        entries = self._values.get(entity_id)
+        if not entries:
+            return
+        for idx in range(len(entries) - 1, -1, -1):
+            if entries[idx] == (str(value), at):
+                del entries[idx]
+                break
+        if not entries:
+            del self._values[entity_id]
+
     def prune(self, now: datetime, window: timedelta) -> None:
         self._contexts = {c: t for c, t in self._contexts.items() if now - t <= window}
         for ent in list(self._values):
@@ -273,6 +289,50 @@ def entities_in(pending: List[PendingVerify]) -> Set[str]:
         if p.verified_at is None:
             out.update(p.written)
     return out
+
+
+HW_REVERT = "revert"
+HW_AUTO_SWITCH = "auto_switch"
+HW_IN_BATCH = "in_batch"
+HW_OWN = "own"
+HW_MANUAL = "manual"
+
+
+def classify_hw_change(
+    entity_id: str,
+    new_value: str,
+    context_ids: Tuple[Optional[str], ...],
+    now: datetime,
+    *,
+    own: OwnWrites,
+    window: timedelta,
+    pending: List[PendingVerify],
+    writing: Set[str],
+    switch_entity: Optional[str],
+    mode_entity: Optional[str],
+    mode_state: Optional[str],
+    manual_mode: str,
+) -> str:
+    """Classify a state change of a pool entity (changes from/to unavailable are
+    filtered out before). Only HW_MANUAL starts a manual hold.
+
+    `writing`: entities of the write batch that is running right now (1.0.8). They
+    count as in flight from the start of the batch, before their PendingVerify exists.
+    """
+    if any(p.is_revert(entity_id, new_value) for p in pending):
+        # back to the value before our write: a rejected write, verification handles it
+        return HW_REVERT
+    if entity_id == switch_entity:
+        mode_in_flight = mode_entity in entities_in(pending) or mode_entity in writing
+        if mode_state is None or mode_state != manual_mode or mode_in_flight:
+            # in auto/heat the pool switches filtration itself by its schedule
+            return HW_AUTO_SWITCH
+    if entity_id in writing:
+        # 1.0.8: an entity of the running batch never starts a manual hold
+        return HW_IN_BATCH
+    if own.is_own(entity_id, new_value, context_ids, now, window):
+        return HW_OWN
+    return HW_MANUAL
 
 
 class RetryBackoff:

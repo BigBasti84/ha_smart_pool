@@ -209,3 +209,73 @@ def test_verified_watch_does_not_block_new_writes():
     assert T.entities_in([p]) == set(LIVE)
     p.verified_at = NOW
     assert T.entities_in([p]) == set()
+
+
+# ---------------------------------------------------------------- 1.0.8: false manual hold
+SWITCH = "switch.pool_filtration_2"
+MODE = "select.pool_pumpenmodus"
+
+
+def _classify(entity_id, value, ctx, own, *, pending=(), writing=(), mode_state="manual", now=NOW):
+    return T.classify_hw_change(
+        entity_id, value, ctx, now, own=own, window=WINDOW, pending=list(pending), writing=set(writing),
+        switch_entity=SWITCH, mode_entity=MODE, mode_state=mode_state, manual_mode="manual",
+    )
+
+
+def test_state_change_during_service_call_is_own_live_2026_12_11():
+    # live 16:33:15: the optimistic state arrived 4 ms before the service call returned.
+    # 1.0.8 records the write before the call, so the change is ours.
+    own = T.OwnWrites()
+    own.record(MODE, "manual", "ctx-ours", NOW)  # before the service call
+    assert _classify(MODE, "manual", ("ctx-ours", None), own, mode_state="manual") == T.HW_OWN
+    own.record(SWITCH, "on", "ctx-ours-2", NOW)
+    assert _classify(SWITCH, "on", ("ctx-ours-2", None), own) != T.HW_MANUAL
+
+
+def test_entity_of_running_batch_never_starts_a_hold():
+    own = T.OwnWrites()  # nothing recorded yet (batch started, write not issued)
+    assert _classify(MODE, "manual", ("cloud", None), own, writing={MODE, SWITCH}) == T.HW_IN_BATCH
+    # switch change while the mode write of the same batch is running → no hold
+    assert _classify(SWITCH, "on", ("cloud", None), own, writing={MODE}, mode_state="manual") == T.HW_AUTO_SWITCH
+    # mode in flight only via the running batch (no PendingVerify yet)
+    assert _classify(SWITCH, "on", ("cloud", None), own, writing={MODE, SWITCH}) != T.HW_MANUAL
+
+
+def test_failed_write_record_is_removed():
+    own = T.OwnWrites()
+    own.record(MODE, "manual", "ctx-fail", NOW)
+    own.forget(MODE, "manual", "ctx-fail", NOW)
+    assert not own.is_own(MODE, "manual", ("ctx-fail",), NOW, WINDOW)
+    assert not own.is_own(MODE, "manual", ("other",), NOW, WINDOW)
+    # a real manual change to the same value later → hold
+    assert _classify(MODE, "manual", ("app", None), own, now=NOW + timedelta(minutes=1)) == T.HW_MANUAL
+
+
+def test_forget_keeps_earlier_records_of_the_same_value():
+    own = T.OwnWrites()
+    own.record(MODE, "manual", "ctx1", NOW)
+    later = NOW + timedelta(seconds=30)
+    own.record(MODE, "manual", "ctx2", later)
+    own.forget(MODE, "manual", "ctx2", later)
+    assert own.is_own(MODE, "manual", ("ctx1",), later, WINDOW)
+    assert own.is_own(MODE, "manual", ("other",), later, WINDOW)
+    assert not own.is_own(MODE, "auto", ("ctx2",), later, WINDOW)
+
+
+def test_real_manual_change_after_own_write_starts_hold():
+    own = T.OwnWrites()
+    own.record(MODE, "manual", "ctx-ours", NOW)
+    own.record(SWITCH, "on", "ctx-ours2", NOW)
+    later = NOW + timedelta(minutes=3)
+    # foreign context, different value, batch finished → manual change
+    assert _classify(MODE, "auto", ("app", None), own, now=later) == T.HW_MANUAL
+    assert _classify(SWITCH, "off", ("app", None), own, now=later, mode_state="manual") == T.HW_MANUAL
+    # in auto the pool switches by its schedule → never a hold (unchanged)
+    assert _classify(SWITCH, "off", ("app", None), own, now=later, mode_state="auto") == T.HW_AUTO_SWITCH
+
+
+def test_revert_of_pending_write_is_not_manual():
+    own = T.OwnWrites()
+    p = T.PendingVerify(written={MODE: "manual"}, written_at=NOW, label="x", previous={MODE: "auto"})
+    assert _classify(MODE, "auto", ("cloud", None), own, pending=[p], now=NOW + timedelta(seconds=40)) == T.HW_REVERT

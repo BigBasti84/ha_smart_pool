@@ -207,7 +207,10 @@ A state change of the pump mode, the manual speed, or the switch counts as **man
 - It comes from or goes to `unavailable`/`unknown`.
 - Its context (or parent context) is one of our writes.
 - The new value equals a value we wrote to that entity within the verify window (Vistapool is cloud-polled, so our own writes come back with a fresh context).
-- It is the switch and the mode is not `manual` (in auto/heat the pool switches filtration itself), or a mode write of ours is still being verified.
+- It is the switch and the mode is not `manual` (in auto/heat the pool switches filtration itself), or a mode write of ours is still being verified or is part of the write batch running right now.
+- The entity is written in the batch that is running right now (since 1.0.8: entities of a batch count as in flight from the start of the batch, not only once its verification starts).
+
+Since 1.0.8 a write is registered as ours (context and entity/value) **before** the service call, because the Vistapool entity sets its optimistic state during the call. If the service call fails, that record is removed again, so a failed write does not hide a later real manual change to the same value.
 - It goes back to the value the entity had before a write of ours that is being verified (a revert, see above).
 
 A manual change starts a hold for `manual_hold_minutes` (120 min). Another manual change extends it.

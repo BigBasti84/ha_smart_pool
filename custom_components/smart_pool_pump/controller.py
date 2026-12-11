@@ -87,10 +87,12 @@ from .const import (
 )
 from .tracking import (
     FROST_EXEMPT_KEYS,
+    HW_MANUAL,
     OwnWrites,
     PendingVerify,
     RetryBackoff,
     UnavailabilityStats,
+    classify_hw_change,
     entities_in,
     values_equal,
     write_allowed,
@@ -173,6 +175,7 @@ class SmartPoolController:
         self._last_logged: dict[str, tuple[str, datetime]] = {}
         self._own = OwnWrites()
         self._pending: list[PendingVerify] = []
+        self._writing: set[str] = set()  # entities of the write batch running right now (1.0.8)
         self._notified: set[str] = set()
         self._pool_unavailable_since: Optional[datetime] = None
         self._switch_on_at: Optional[datetime] = None
@@ -381,19 +384,17 @@ class SmartPoolController:
             return  # changes from/to unavailable are never manual
         entity_id = new.entity_id
         now = dt_util.now()
-        if any(p.is_revert(entity_id, new.state) for p in self._pending):
-            # The pool went back to the value before our write: a rejected write, not a
-            # manual change. Verification handles it (one re-apply, then notify).
-            self.request_run(delay=5)
-            return
-        if entity_id == self._e(CONF_PUMP_SWITCH):
-            mode = self.hass.states.get(self._e(CONF_PUMP_MODE_SELECT))
-            mode_in_flight = self._e(CONF_PUMP_MODE_SELECT) in entities_in(self._pending)
-            if mode is None or mode.state != MODE_MANUAL or mode_in_flight:
-                # In auto/heat the pool switches filtration itself by its schedule.
-                self.request_run(delay=5)
-                return
-        if self._own.is_own(entity_id, new.state, (new.context.id, new.context.parent_id), now, self._verify_window):
+        mode_entity = self._e(CONF_PUMP_MODE_SELECT)
+        mode = self.hass.states.get(mode_entity) if mode_entity else None
+        kind = classify_hw_change(
+            entity_id, new.state, (new.context.id, new.context.parent_id), now,
+            own=self._own, window=self._verify_window, pending=self._pending, writing=self._writing,
+            switch_entity=self._e(CONF_PUMP_SWITCH), mode_entity=mode_entity,
+            mode_state=mode.state if mode is not None else None, manual_mode=MODE_MANUAL,
+        )
+        if kind != HW_MANUAL:
+            # revert of a rejected write (verification handles it), schedule-driven switch,
+            # entity of the running write batch or our own write: no manual hold
             self.request_run(delay=5)
             return
         duration = timedelta(minutes=int(self.cfg[CONF_HOLD_DURATION_MIN]))
@@ -807,6 +808,9 @@ class SmartPoolController:
     async def _write(self, entity_id: str, kind: str, value: str, now: datetime, why: str = "") -> bool:
         ctx = Context()
         current = self._value(entity_id)
+        # 1.0.8: register the write as ours BEFORE the service call; the Vistapool entity
+        # writes its optimistic state during the call (live 2026-12-11 16:33:15)
+        self._own.record(entity_id, value, ctx.id, now)
         try:
             if kind == "time":
                 await self.hass.services.async_call("time", "set_value", {"entity_id": entity_id, "time": value},
@@ -822,9 +826,9 @@ class SmartPoolController:
                                                     {"entity_id": entity_id}, blocking=True, context=ctx)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Smart Pool: writing %s = %s failed: %s", entity_id, value, err)
+            self._own.forget(entity_id, value, ctx.id, now)
             self._log("write_failed", entity_id, value, current, str(err), always=True)
             return False
-        self._own.record(entity_id, value, ctx.id, now)
         if kind == "switch" and value == "on":
             self._switch_on_at = now
         if self.detailed_log and why:
@@ -926,56 +930,68 @@ class SmartPoolController:
             sched = []
 
         previous = {e: cur for e, _k, _v, cur in todo}
-        batch: dict[str, str] = {}
-        times = {e: v for e, k, v, _c in sched if k == "time"}
-        if times:
-            batch.update(await self._write_schedule(times, now, why))
-        failed_keys: set[str] = set()
-        if times and not all(e in batch for e in times):
-            failed_keys.add("schedule")
-        for entity_id, kind, value, _current in todo:
-            if kind == "time" and entity_id in schedule_ents:
-                continue
-            if entity_id in schedule_ents and times and not all(e in batch for e in times):
-                continue  # times were not all written → do not change the speeds now
-            if await self._write(entity_id, kind, value, now, why):
-                batch[entity_id] = value
-            else:
-                failed_keys.add(self._write_key(entity_id))
-        for key in failed_keys:
-            await self._attempt_failed(key, d, now, "write error (see decision log)")
-        if batch:
-            # a new write replaces the late-revert watch of the same entities
-            self._pending = [p for p in self._pending if p.verified_at is None or not set(p.written) & set(batch)]
-            tags: set[str] = set()
-            if any(e in batch for e in schedule_ents):
-                # 1.0.7: the once-per-day markers are set when the rewrite is verified, so a
-                # failed rewrite is retried by the backoff
-                if d.schedule_by_threshold:
-                    tags.add("threshold")
-                if d.schedule_by_structure:
-                    tags.add("structure")
-                if d.schedule_repair:
-                    self._log("schedule_repair", "", "", "",
-                              "pool schedule is invalid (" + "; ".join(d.schedule_problems) + ") → repair write",
-                              always=True)
-            label = ", ".join(f"{e.split('.', 1)[1]}={v}" for e, v in batch.items())
-            self._pending.append(PendingVerify(written=batch, written_at=now, label=label,
-                                               previous={e: previous.get(e) for e in batch}, tags=tags))
-            # check back when the settle time is over; state reports also trigger a run
-            self.request_run(delay=float(self.cfg[CONF_VERIFY_SETTLE_S]) + 1)
+        # 1.0.8: every entity of this batch counts as in flight from the start of the batch,
+        # not only after its PendingVerify is appended (live 2026-12-11 16:33:15 false hold)
+        self._writing = {e for e, _k, _v, _c in todo}
+        if any(k == "time" for _e, k, _v, _c in sched):
+            self._writing |= schedule_ents  # the safe write order may touch other slots
+        try:
+            batch: dict[str, str] = {}
+            times = {e: v for e, k, v, _c in sched if k == "time"}
+            if times:
+                batch.update(await self._write_schedule(times, now, why))
+            failed_keys: set[str] = set()
+            if times and not all(e in batch for e in times):
+                failed_keys.add("schedule")
+            for entity_id, kind, value, _current in todo:
+                if kind == "time" and entity_id in schedule_ents:
+                    continue
+                if entity_id in schedule_ents and times and not all(e in batch for e in times):
+                    continue  # times were not all written → do not change the speeds now
+                if await self._write(entity_id, kind, value, now, why):
+                    batch[entity_id] = value
+                else:
+                    failed_keys.add(self._write_key(entity_id))
+            for key in failed_keys:
+                await self._attempt_failed(key, d, now, "write error (see decision log)")
+            if batch:
+                # a new write replaces the late-revert watch of the same entities
+                self._pending = [p for p in self._pending if p.verified_at is None or not set(p.written) & set(batch)]
+                tags: set[str] = set()
+                if any(e in batch for e in schedule_ents):
+                    # 1.0.7: the once-per-day markers are set when the rewrite is verified, so a
+                    # failed rewrite is retried by the backoff
+                    if d.schedule_by_threshold:
+                        tags.add("threshold")
+                    if d.schedule_by_structure:
+                        tags.add("structure")
+                    if d.schedule_repair:
+                        self._log("schedule_repair", "", "", "",
+                                  "pool schedule is invalid (" + "; ".join(d.schedule_problems) + ") → repair write",
+                                  always=True)
+                label = ", ".join(f"{e.split('.', 1)[1]}={v}" for e, v in batch.items())
+                self._pending.append(PendingVerify(written=batch, written_at=now, label=label,
+                                                   previous={e: previous.get(e) for e in batch}, tags=tags))
+                # check back when the settle time is over; state reports also trigger a run
+                self.request_run(delay=float(self.cfg[CONF_VERIFY_SETTLE_S]) + 1)
+        finally:
+            self._writing = set()
 
     async def _rewrite(self, p: PendingVerify, ents: list[str], now: datetime, why: str) -> None:
         """Write the given entities of a batch once more (schedule times in safe order)."""
         schedule_ents = set(self._schedule_entities)
         times = {e: p.written[e] for e in p.written if e in schedule_ents and self._kind(e) == "time"
                  and (e in ents or not values_equal(p.written[e], self._value(e)))}
-        if times:
-            await self._write_schedule(times, now, why)
-        for e in ents:
-            if e in times or values_equal(p.written[e], self._value(e)):
-                continue
-            await self._write(e, self._kind(e), p.written[e], now, why)
+        self._writing = set(ents) | set(times) | (schedule_ents if times else set())
+        try:
+            if times:
+                await self._write_schedule(times, now, why)
+            for e in ents:
+                if e in times or values_equal(p.written[e], self._value(e)):
+                    continue
+                await self._write(e, self._kind(e), p.written[e], now, why)
+        finally:
+            self._writing = set()
 
     def _still_wanted(self, p: PendingVerify, ents: list[str], desired: dict[str, str]) -> list[str]:
         """Entities of a batch the current decision still wants with the same value (1.0.7)."""
@@ -1104,8 +1120,12 @@ class SmartPoolController:
                 high=not self.test_mode,
             )
         if not self.test_mode:
-            await self._write(self._e(CONF_PUMP_MODE_SELECT), "select", MODE_MANUAL, now)
-            await self._write(self._e(CONF_PUMP_SWITCH), "switch", "on", now)
+            self._writing = {e for e in (self._e(CONF_PUMP_MODE_SELECT), self._e(CONF_PUMP_SWITCH)) if e}
+            try:
+                await self._write(self._e(CONF_PUMP_MODE_SELECT), "select", MODE_MANUAL, now)
+                await self._write(self._e(CONF_PUMP_SWITCH), "switch", "on", now)
+            finally:
+                self._writing = set()
             self._log("pump_reapply", self._e(CONF_PUMP_SWITCH), "on", power_txt,
                       f"pump draws {power_txt} < {min_w:.0f} W after {verify_s} s → re-applied", verified=False,
                       always=True)

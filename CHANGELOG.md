@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.8] - 2026-12-11 – Own writes no longer start a false manual hold
+
+### Fixed
+- **Own writes detected as manual change (false manual hold):** the own-write marker was recorded only after the service call returned, but the Vistapool entity sets its optimistic state during the call. Live 2026-12-11 16:33:15 at frost entry, `select.pool_pumpenmodus → manual` and `switch.pool_filtration_2 → on` were logged as `manual_change` 4 ms before the integration's own `set` entries and started a 2 h manual hold nobody set. Now a write is registered as ours (context and entity/value) **before** the service call; if the call fails, the record is removed again, so a failed write does not hide a later real manual change to the same value.
+- Entities written in the running write batch (including re-applies and the pump re-apply in frost) count as in flight from the start of the batch, not only after the batch's verification starts. No entity of the running batch can start a manual hold; a switch change while the mode write of the batch is running is not a manual change.
+- Unchanged: real changes at the pool or in the Vistapool app still start the hold; verification, revert handling, retry backoff and frost override work as before.
+
+### Changed
+- Manual-change classification moved to the HA-free `tracking.classify_hw_change` (unit tested); `docs/LOGIC.md` updated.
+- Unit tests: state change during the service call (our context, written value) → no hold; batch mode + switch → no hold; failed write → record removed; real manual change afterwards (foreign context, different value) → hold (102 tests).
+
+### Dashboard notes
+- No new, renamed or removed entities.
+
 ## [1.0.7] - 2026-12-10 – Retry instead of day-long suspension, later revert decision, no heating writes in winter
 
 ### Changed
