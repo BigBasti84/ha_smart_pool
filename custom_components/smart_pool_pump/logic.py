@@ -497,6 +497,9 @@ class LogicInputs:
     force_schedule: bool = False
     # interval times as the pool reports them (None = unknown); default: from active_schedule
     active_raw: Optional[Sequence[Tuple[Optional[int], Optional[int]]]] = None
+    # 1.0.9: False while the pool's schedule entities are unavailable/missing or HA has not
+    # fully started: the schedule is then neither validated nor rewritten/repaired
+    schedule_readable: bool = True
 
 
 @dataclass
@@ -670,6 +673,8 @@ def schedule_rewrite_reason(
     of used intervals or start times differ, `plan_structure`), runtime threshold
     (once per day).
     """
+    if not inputs.schedule_readable:
+        return "", False, [], False  # pool not loaded/available: no problems, no rewrite (1.0.9)
     active = list(inputs.active_schedule)
     problems = validate_schedule(active)
     if inputs.force_schedule:
@@ -715,7 +720,7 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
     plan_notes: List[str] = []
     planned = build_summer_schedule(cfg, target, plan_notes) if summer else build_winter_schedule(cfg, plan_notes)
     plan_txt = f" ({'; '.join(plan_notes)})" if plan_notes else ""
-    schedule_problems = validate_schedule(list(inputs.active_schedule))
+    schedule_problems = validate_schedule(list(inputs.active_schedule)) if inputs.schedule_readable else []
     planned_speed = "medium" if summer else "slow"
     # planned schedule in pool slot order (fillers for unused slots, fewest writes; 1.0.6 option A)
     raw = inputs.active_raw

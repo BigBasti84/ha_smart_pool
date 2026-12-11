@@ -4,11 +4,14 @@
 - PendingVerify: read-back verification of one batch of writes, including the
   time the Vistapool entities were unavailable afterwards.
 - UnavailabilityStats: 30-day statistics of those times.
+- SaveGate: decides when the stored data has to be written (1.0.9).
+- restore_log / crossed_threshold: decision log restore, power-sensor trigger (1.0.9).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -437,3 +440,69 @@ class RetryBackoff:
                 "gave_up_today": int(ent["failures"]) >= self.max_attempts,
             }
         return out
+
+
+# ---------------------------------------------------------------------------
+# 1.0.9: store writes, decision log restore, power-sensor trigger
+# ---------------------------------------------------------------------------
+# Values that change on (nearly) every evaluation while the pump runs. They alone never
+# cause a store write; they are persisted at most `interval` late.
+VOLATILE_KEYS = ("runtime_today", "water_temp", "water_temp_at")
+SAVE_INTERVAL = timedelta(minutes=5)
+LOG_FIELDS = ("at", "action", "entity", "value", "current", "reason", "verified")
+LOG_SIZE = 50
+
+
+class SaveGate:
+    """Decides whether the store has to be written.
+
+    A write is due when the payload differs from the last saved one ignoring the
+    volatile keys (runtime today, trusted water temperature), or when only volatile
+    keys differ and the last save is at least `interval` old. Pump stop, unload and
+    HA stop save explicitly (the caller calls `mark`).
+    """
+
+    def __init__(self, interval: timedelta = SAVE_INTERVAL, volatile: Tuple[str, ...] = VOLATILE_KEYS) -> None:
+        self.interval = interval
+        self.volatile = tuple(volatile)
+        self._stable: Optional[str] = None
+        self._volatile: Optional[str] = None
+        self._saved_at: Optional[datetime] = None
+
+    def _split(self, payload: dict) -> Tuple[str, str]:
+        stable = {k: v for k, v in payload.items() if k not in self.volatile}
+        volatile = {k: payload.get(k) for k in self.volatile}
+        return (json.dumps(stable, sort_keys=True, default=str),
+                json.dumps(volatile, sort_keys=True, default=str))
+
+    def due(self, payload: dict, now: datetime) -> bool:
+        if self._stable is None or self._saved_at is None:
+            return True
+        stable, volatile = self._split(payload)
+        if stable != self._stable:
+            return True
+        return volatile != self._volatile and now - self._saved_at >= self.interval
+
+    def mark(self, payload: dict, now: datetime) -> None:
+        """Remember `payload` as saved at `now`."""
+        self._stable, self._volatile = self._split(payload)
+        self._saved_at = now
+
+
+def restore_log(raw: object, limit: int = LOG_SIZE) -> List[dict]:
+    """Stored decision log entries (newest first) in the entry format; invalid ones are dropped."""
+    if not isinstance(raw, list):
+        return []
+    out: List[dict] = []
+    for item in raw:
+        if not isinstance(item, dict) or not item.get("at") or not item.get("action"):
+            continue
+        out.append({key: item.get(key) for key in LOG_FIELDS})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def crossed_threshold(old: Optional[float], new: Optional[float], threshold: float) -> bool:
+    """True if a value moved from below `threshold` to at/above it or back (None = below)."""
+    return (old is not None and old >= threshold) != (new is not None and new >= threshold)

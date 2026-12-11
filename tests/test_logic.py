@@ -681,3 +681,36 @@ def test_frost_exit_writes_mode_auto():
     assert d.frost_level == L.FROST_NONE and d.mode == "auto" and d.switch is None
     still = L.decide(inputs(season="winter", outdoor_temp=2.9, prev_frost_level=L.FROST), CFG)
     assert still.frost_level == L.FROST and still.mode == "manual" and still.switch is True
+
+
+# --- 1.0.9: no schedule validation while the pool's schedule entities are not available ---
+def test_schedule_not_validated_while_unreadable():
+    # HA start 2026-12-11 18:22:30: Vistapool entities not loaded yet → all times unknown
+    raw = [(None, None)] * 3
+    inp = with_active(inputs(season="winter", outdoor_temp=5.0, now=datetime(2026, 12, 11, 18, 22),
+                             pool_available=False), [None, None, None], None)
+    inp.active_raw = raw
+    inp.schedule_readable = False
+    d = L.decide(inp, CFG)
+    assert d.status == L.STATUS_WAITING_UNAVAILABLE
+    assert d.schedule_problems == []
+    assert d.schedule is None and not d.schedule_repair and d.schedule_reason == ""
+    # frost protection is not affected
+    inp.outdoor_temp = 1.0
+    d = L.decide(inp, CFG)
+    assert d.status == L.STATUS_FROST and d.mode == "manual" and d.switch is True
+    assert d.schedule_problems == []
+
+
+def test_unknown_times_from_available_entities_still_reported():
+    raw = [(None, None)] * 3
+    inp = with_active(inputs(season="winter", outdoor_temp=5.0, now=datetime(2026, 12, 11, 18, 23)),
+                      [None, None, None], None)
+    inp.active_raw = raw
+    d = L.decide(inp, CFG)  # schedule_readable defaults to True
+    assert d.schedule_problems == [
+        "interval 1 has an unknown/invalid time",
+        "interval 2 has an unknown/invalid time",
+        "interval 3 has an unknown/invalid time",
+    ]
+    assert d.schedule is not None and d.schedule_repair

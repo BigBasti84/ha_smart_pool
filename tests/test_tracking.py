@@ -279,3 +279,86 @@ def test_revert_of_pending_write_is_not_manual():
     own = T.OwnWrites()
     p = T.PendingVerify(written={MODE: "manual"}, written_at=NOW, label="x", previous={MODE: "auto"})
     assert _classify(MODE, "auto", ("cloud", None), own, pending=[p], now=NOW + timedelta(seconds=40)) == T.HW_REVERT
+
+
+# --- 1.0.9: store writes only when something changed, log restore, power trigger ---
+def _payload(**kw):
+    base = {
+        "season": "winter", "runtime_date": "2026-12-11", "runtime_today": 10.0,
+        "water_temp": 8.0, "water_temp_at": "2026-12-11T12:00:00+00:00",
+        "hold_until": None, "retry_backoff": {}, "unavailability_events": [], "log": [],
+    }
+    base.update(kw)
+    return base
+
+
+def test_save_gate_first_payload_is_due():
+    gate = T.SaveGate()
+    assert gate.due(_payload(), NOW)
+    gate.mark(_payload(), NOW)
+    assert not gate.due(_payload(), NOW + timedelta(hours=3))  # nothing changed: never written
+
+
+def test_save_gate_runtime_only_at_most_every_5_minutes():
+    gate = T.SaveGate()
+    gate.mark(_payload(), NOW)
+    # the pump runs: runtime (and the trusted water temperature) change on every evaluation
+    for minute in range(1, 5):
+        later = _payload(runtime_today=10.0 + minute, water_temp=8.1,
+                         water_temp_at=f"2026-12-11T12:0{minute}:00+00:00")
+        assert not gate.due(later, NOW + timedelta(minutes=minute))
+    later = _payload(runtime_today=15.0)
+    assert gate.due(later, NOW + timedelta(minutes=5))
+    gate.mark(later, NOW + timedelta(minutes=5))
+    assert not gate.due(_payload(runtime_today=16.0), NOW + timedelta(minutes=6))
+    assert gate.due(_payload(runtime_today=20.0), NOW + timedelta(minutes=10))
+
+
+def test_save_gate_real_change_is_due_at_once():
+    gate = T.SaveGate()
+    gate.mark(_payload(), NOW)
+    soon = NOW + timedelta(seconds=10)
+    assert gate.due(_payload(hold_until="2026-12-11T14:00:00+00:00"), soon)
+    assert gate.due(_payload(season="summer"), soon)
+    # midnight reset: new runtime date
+    assert gate.due(_payload(runtime_date="2026-12-12", runtime_today=0.0), soon)
+    # a new decision log entry counts as a change
+    entry = {"at": "2026-12-11T12:00:05+00:00", "action": "state", "entity": "", "value": "frost",
+             "current": "winter_normal", "reason": "x", "verified": None}
+    assert gate.due(_payload(log=[entry]), soon)
+    # the saved payload is a snapshot: mutating the list later is still seen as a change
+    events = []
+    gate.mark(_payload(unavailability_events=events), NOW)
+    events.append({"at": "x"})
+    assert gate.due(_payload(unavailability_events=events), soon)
+
+
+def test_restore_log_keeps_format_and_order():
+    entries = [
+        {"at": f"2026-12-11T18:{59 - i:02d}:00+01:00", "action": "set", "entity": "select.mode",
+         "value": "manual", "current": "auto", "reason": "frost", "verified": None}
+        for i in range(60)
+    ]
+    restored = T.restore_log(entries)
+    assert len(restored) == 50 and restored == entries[:50]  # newest first, last 50
+    assert list(restored[0]) == list(T.LOG_FIELDS)
+
+
+def test_restore_log_drops_invalid_entries():
+    assert T.restore_log(None) == []
+    assert T.restore_log({"at": "x"}) == []
+    raw = ["text", {"action": "set"}, {"at": "2026-12-11T18:00:00+01:00", "action": "state", "extra": 1}]
+    assert T.restore_log(raw) == [{
+        "at": "2026-12-11T18:00:00+01:00", "action": "state", "entity": None, "value": None,
+        "current": None, "reason": None, "verified": None,
+    }]
+
+
+def test_power_sensor_triggers_only_when_crossing_the_threshold():
+    assert not T.crossed_threshold(480.0, 495.0, 150.0)  # running, value changes: no evaluation
+    assert not T.crossed_threshold(0.0, 3.0, 150.0)
+    assert not T.crossed_threshold(None, 3.0, 150.0)
+    assert T.crossed_threshold(3.0, 150.0, 150.0)  # pump started
+    assert T.crossed_threshold(480.0, 0.0, 150.0)  # pump stopped
+    assert T.crossed_threshold(480.0, None, 150.0)  # sensor unavailable while running
+    assert T.crossed_threshold(None, 480.0, 150.0)

@@ -226,6 +226,8 @@ In test mode there is only a normal notification and no write. Shown as `binary_
 
 `sensor.smart_pool_decision_log`, attribute `entries` (the last 50, not recorded). Fields: `at`, `action`, `entity`, `value`, `current`, `reason`, `verified`.
 The same entries go to the HA logbook on `sensor.smart_pool_status`.
+Since 1.0.9 the last 50 entries are stored with the runtime data and restored at startup (same format, newest
+first), so the log is still there after an HA restart.
 
 - Always logged: state changes, season/test-mode changes, manual change/hold end, frost override, schedule problems, notifications, verification results, re-applies and write failures.
 - Test mode: `would_set` for every value that would be written, with the reason. An unchanged `would_set` is repeated at most once per hour.
@@ -236,6 +238,24 @@ The same entries go to the HA logbook on `sensor.smart_pool_status`.
 ## Runtime and backwash
 
 - The runtime today is counted from `binary_sensor.pool_filtration` (on = running). It resets at local midnight and is persisted.
+
+## Evaluation triggers and stored data (1.0.9)
+
+- An evaluation runs every `update_interval_minutes` (1 min), at midnight, and 5 s after a state change of: the pump
+  running sensor, the pump mode/switch/speed entities, the solar excess sensor, the heating target number and the
+  schedule entities (times and speeds).
+- The pump power sensor is **not** a trigger for every new value (about every 33 s while the pump runs). It triggers an
+  evaluation only when the value crosses `pump_min_power_w` (pump starts or stops drawing power, or the sensor becomes
+  unavailable while running), so `binary_sensor.smart_pool_pump_verified_running` and the pump running check react as
+  fast as before. The value itself is read in every evaluation.
+- The store is written only when something changed (delayed 5 s, coalesced): settings, hold, frost level, retry state,
+  unavailability statistics, a new day, a new decision log entry. The runtime today and the trusted water temperature
+  alone are written at most every 5 minutes, and additionally at pump stop, at the midnight reset, on unload and when HA
+  stops. A normal HA stop/restart loses no data; a crash loses at most 5 minutes of runtime.
+- While the pool's schedule entities are missing/`unavailable`, or before HA has fully started, the pool schedule is not
+  validated: no `schedule_problem` entry, `schedule_problems` stays empty and no rewrite/repair is planned (the status
+  `waiting_unavailable` covers "pool not available"). An `unknown` or overlapping time read from available entities is
+  reported and repaired as before.
 - Backwash reminder: interval summer 10 d / winter 21 d. It is reset only by `button.smart_pool_backwash_done`. With no stored date, the state is `unknown` (no date is stored silently).
 
 ## Config options (options flow) and defaults
@@ -278,7 +298,7 @@ The same entries go to the HA logbook on `sensor.smart_pool_status`.
 | `verify_settle_seconds` | 180 | a write is decided (verified/reverted) only after this time and when its values were stable for this time (90 until 1.0.6) |
 | `retry_delay_minutes` | 30 | first retry after a failed write; then 2×, 4× (30, 60, 120 min) |
 | `retry_max_attempts` | 4 | attempts per write kind per day |
-| `update_interval_minutes` | 1 | periodic evaluation (state changes also trigger one) |
+| `update_interval_minutes` | 1 | periodic evaluation (state changes also trigger one, see "Evaluation triggers") |
 | `backwash_interval_summer_days` / `_winter_days` | 10 / 21 | |
 
 Runtime settings (stored, not options): season, summer heating on/off, **test mode (default ON)**, detailed log (default off).

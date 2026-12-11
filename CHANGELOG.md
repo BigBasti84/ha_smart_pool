@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.9] - 2026-12-11 – Fewer evaluations and store writes, persistent decision log, no startup "schedule problem"
+
+The pump control (decisions and writes) is unchanged.
+
+### Changed
+- **Pump power sensor is no evaluation trigger any more (P2).** `sensor.pool_pumpe_leistung` changes about every 33 s while the pump runs and each change queued an evaluation (measured 2026-12-11 17:26–17:46: 56 updates of `sensor.smart_pool_actual_runtime` in 20 min instead of 20). The value is read in every evaluation anyway. Kept reaction: the sensor still triggers an evaluation when its value **crosses the running threshold** `pump_min_power_w` (150 W; pump starts or stops drawing power, or the sensor becomes unavailable while running), so `binary_sensor.smart_pool_pump_verified_running` and the pump running check in frost react as fast as before. All other triggers are unchanged (solar excess, heating target, schedule entities, running sensor, mode/switch/speed, 1-minute tick).
+- **The store is written only when something changed (P3).** Until now every evaluation rewrote the store file. Now it is written when the data differs from the last saved data; the runtime today and the trusted water temperature (`water_temp`, `water_temp_at`, which also change on every evaluation while the pump runs) alone are written at most every 5 minutes, and additionally at pump stop, at the midnight reset, on unload and when HA stops. A normal HA stop/restart loses nothing; a crash loses at most 5 minutes of runtime.
+- **The decision log survives a restart (P5).** The last 50 entries are stored with the runtime data and restored at startup (same entry format, newest first). A new log entry counts as a change and is written with the delayed save (5 s, coalesced).
+
+### Fixed
+- **No "schedule problem" while the pool is not loaded (P7).** During an HA start the integration evaluated before the Vistapool entities existed and logged `schedule_problem: interval 1 has an unknown/invalid time; …` (2026-12-11 at 07:03, 08:52, 09:02, 16:57, 16:59, 18:22). While the schedule entities are missing/`unavailable`, or before HA has fully started, the schedule is not validated any more: no log entry, `schedule_problems` stays empty, no rewrite/repair is planned. An invalid schedule read from available entities (`unknown` time, overlap) is reported and repaired exactly as before, and it is not logged again after a short unavailability.
+
+### Added
+- Unit tests: save rule (unchanged data, runtime only every 5 minutes, real change at once, midnight, new log entry), log restore (format, order, limit, invalid entries), power threshold crossing, schedule not validated while unreadable / still reported when readable (110 tests).
+- `docs/LOGIC.md`: section "Evaluation triggers and stored data".
+
+### Dashboard notes
+- No new, renamed or removed entities.
+- `sensor.smart_pool_decision_log` attribute `entries` keeps its entries across an HA restart (same fields).
+- `sensor.smart_pool_actual_runtime` and the other entities update about once per minute while the pump runs (before: about every 20 s).
+
 ## [1.0.8] - 2026-12-11 – Own writes no longer start a false manual hold
 
 ### Fixed

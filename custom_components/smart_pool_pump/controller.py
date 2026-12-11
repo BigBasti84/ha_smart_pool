@@ -14,7 +14,7 @@ import logging
 from typing import Any, Callable, Optional
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Context, Event, HomeAssistant, State, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -88,12 +88,16 @@ from .const import (
 from .tracking import (
     FROST_EXEMPT_KEYS,
     HW_MANUAL,
+    LOG_SIZE,
     OwnWrites,
     PendingVerify,
     RetryBackoff,
+    SaveGate,
     UnavailabilityStats,
     classify_hw_change,
+    crossed_threshold,
     entities_in,
+    restore_log,
     values_equal,
     write_allowed,
 )
@@ -171,7 +175,8 @@ class SmartPoolController:
         self.decision: Optional[L.Decision] = None
         self.status = L.STATUS_WAITING_UNAVAILABLE
         self.status_attrs: dict[str, Any] = {}
-        self.log: deque[dict[str, Any]] = deque(maxlen=50)
+        self.log: deque[dict[str, Any]] = deque(maxlen=LOG_SIZE)  # persisted since 1.0.9
+        self._gate = SaveGate()  # 1.0.9: store writes only when something changed
         self._last_logged: dict[str, tuple[str, datetime]] = {}
         self._own = OwnWrites()
         self._pending: list[PendingVerify] = []
@@ -245,10 +250,15 @@ class SmartPoolController:
                 now = dt_util.now()
                 self._count_from = self._running_since = now
         self._unsubs.append(async_track_state_change_event(hass, self._hw_control_entities, self._on_hw_change))
+        # 1.0.9: the pump power sensor (a new value about every 33 s while the pump runs) is no
+        # evaluation trigger any more; only crossing the running threshold triggers one
         watch = [
-            self._e(k) for k in (CONF_SOLAR_EXCESS_SENSOR, CONF_PUMP_POWER_SENSOR, CONF_HEAT_TARGET_NUMBER)
+            self._e(k) for k in (CONF_SOLAR_EXCESS_SENSOR, CONF_HEAT_TARGET_NUMBER)
         ] + self._schedule_entities
         self._unsubs.append(async_track_state_change_event(hass, [w for w in watch if w], self._on_other_change))
+        power = self._e(CONF_PUMP_POWER_SENSOR)
+        if power:
+            self._unsubs.append(async_track_state_change_event(hass, [power], self._on_power_change))
         interval = timedelta(minutes=max(1, int(self.cfg.get(CONF_UPDATE_INTERVAL_MIN, 1))))
         self._unsubs.append(async_track_time_interval(hass, self._on_interval, interval))
         self._unsubs.append(async_track_time_change(hass, self._on_midnight, hour=0, minute=0, second=5))
@@ -258,6 +268,7 @@ class SmartPoolController:
             self._started = True
         else:
             self._unsubs.append(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_started))
+        self._unsubs.append(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._on_stop))
 
     async def async_unload(self) -> None:
         for unsub in self._unsubs:
@@ -271,6 +282,7 @@ class SmartPoolController:
 
     async def _async_load(self) -> None:
         data = await self._store.async_load()
+        stored = data is not None
         if data is None:
             # First start after the 1.0.0 migration: take what the v0.x store had.
             old = await Store(self.hass, 1, f"{DOMAIN}_{self.entry.entry_id}_runtime").async_load() or {}
@@ -298,6 +310,10 @@ class SmartPoolController:
         self.backoff = self._new_backoff(data.get("retry_backoff") or {})
         self.stats = UnavailabilityStats(events=list(data.get("unavailability_events") or []))
         self.stats.prune(dt_util.now())
+        # 1.0.9: the decision log survives a restart (same entry format, newest first)
+        self.log = deque(restore_log(data.get("log"), LOG_SIZE), maxlen=LOG_SIZE)
+        if stored:
+            self._gate.mark(self._payload(), dt_util.now())
 
     def _payload(self) -> dict[str, Any]:
         return {
@@ -318,16 +334,49 @@ class SmartPoolController:
             "last_structure_rewrite_day": self.last_structure_rewrite_day,
             "retry_backoff": self.backoff.to_dict(),
             "unavailability_events": self.stats.events,
+            "log": list(self.log),
         }
 
     def _save(self) -> None:
+        """Delayed store write (5 s, coalesced) for an explicit change or a new log entry."""
+        self._gate.mark(self._payload(), dt_util.now())
         self._store.async_delay_save(self._payload, 5)
+
+    def _save_if_changed(self, now: datetime) -> None:
+        """End of an evaluation (1.0.9): write only when something changed.
+
+        Runtime today and the trusted water temperature alone are persisted at most every
+        5 minutes (`SaveGate`); pump stop, the midnight reset (new `runtime_date`), unload
+        and HA stop save right away.
+        """
+        payload = self._payload()
+        if self._gate.due(payload, now):
+            self._gate.mark(payload, now)
+            self._store.async_delay_save(self._payload, 5)
 
     # --------------------------------------------------------------- triggers
     @callback
     def _on_started(self, _event: Event) -> None:
         self._started = True
         self.request_run()
+
+    @callback
+    def _on_stop(self, _event: Event) -> None:
+        """HA stops: queue a save, the store writes it at the final write."""
+        self._account_runtime(dt_util.now())
+        self._save()
+
+    @callback
+    def _on_power_change(self, event: Event) -> None:
+        """Pump power: evaluate only when the value crosses the running threshold (1.0.9).
+
+        The value itself is read in every evaluation (`_check_pump`).
+        """
+        old: Optional[State] = event.data.get("old_state")
+        new: Optional[State] = event.data.get("new_state")
+        if crossed_threshold(_float(old.state) if old else None, _float(new.state) if new else None,
+                             float(self.cfg[CONF_PUMP_MIN_POWER_W])):
+            self.request_run(delay=5)
 
     @callback
     def _on_interval(self, _now: datetime) -> None:
@@ -370,6 +419,7 @@ class SmartPoolController:
         elif not running and self._count_from is not None:
             self._account_runtime(now)
             self._count_from = self._running_since = None
+            self._save()  # 1.0.9: runtime is persisted at pump stop
         self.request_run(delay=5)
 
     @callback
@@ -554,6 +604,7 @@ class SmartPoolController:
                 return
             self._last_logged[entity] = (key, now)
         self.log.appendleft(entry)
+        self._save()  # 1.0.9: the log is stored (delayed, coalesced write)
         _LOGGER.debug("Smart Pool decision: %s", entry)
         status_entity = er.async_get(self.hass).async_get_entity_id("sensor", DOMAIN, UID_STATUS)
         if status_entity and self.hass.services.has_service("logbook", "log"):
@@ -637,6 +688,9 @@ class SmartPoolController:
         mode = self._value(self._e(CONF_PUMP_MODE_SELECT))
         switch_val = self._value(self._e(CONF_PUMP_SWITCH))
         pool_available = all(self._value(e) is not None for e in self._hw_control_entities)
+        # 1.0.9: no schedule validation/repair while the pool's schedule entities are not
+        # loaded/available or HA has not fully started ("pool not available" = waiting_unavailable)
+        schedule_readable = self._started and not any(self._unavailable(e) for e in self._schedule_entities)
         running_val = self._value(self._e(CONF_PUMP_RUNNING_SENSOR))
         pv_val = self._value(self._e(CONF_SOLAR_EXCESS_SENSOR))
 
@@ -662,6 +716,7 @@ class SmartPoolController:
             last_structure_rewrite_day=self.last_structure_rewrite_day,
             force_schedule=self.force_schedule,
             active_raw=self._raw_schedule(),
+            schedule_readable=schedule_readable,
         )
         d = L.decide(inputs, cfg)
         prev_status = self.status
@@ -688,7 +743,7 @@ class SmartPoolController:
             if key not in self._notified:
                 self._notified.add(key)
                 self._log("schedule_problem", "", "; ".join(d.schedule_problems), "", "pool schedule is invalid", always=True)
-        else:
+        elif schedule_readable:
             self._notified.discard("schedule_problem")
 
         # --- notifications: outdoor source, pool offline during frost
@@ -718,7 +773,7 @@ class SmartPoolController:
 
         self._own.prune(now, self._verify_window)
         self._update_status_attrs(d, now, outdoor, source, skipped, schedule, speeds, pool_available)
-        self._save()
+        self._save_if_changed(now)
         self._publish()
 
     # -------------------------------------------------------------- writing
