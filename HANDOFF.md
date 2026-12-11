@@ -9,6 +9,7 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 - Released: 2026-12-11
 - Changes and entity changes: `CHANGELOG.md` → `## [1.0.8]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
+- Installed in HA (2026-12-11 18:36): OK – installed_version v1.0.8, one restart (18:21:34, back 18:22:21), no system log entries from smart_pool_pump. Dashboard notes: no entity changes. `switch.smart_pool_test_mode` off, `switch.smart_pool_detailed_log` on. Status `frost` (outdoor 1.7 °C), `select.pool_pumpenmodus` manual, `switch.pool_filtration_2` on, `binary_sensor.smart_pool_pump_verified_running` on. The false manual hold from 16:33 (stored, until 18:33) survived the restart as expected and ended at 18:33:16 (`hold_end`). No `manual_change` entry since the restart. **Not yet observable:** no own write happened up to 18:36 (frost state already applied on the pool), so the request 15 check "no `manual_change` for the integration's own writes" is still open – check the decision log after the next own write (frost exit or the next schedule write). Startup note: at 18:22:30 `schedule_problem` "intervals 1–3 unknown/invalid time" was logged while the Vistapool entities were still loading (during the restored hold, no write).
 
 ## Code requests
 
