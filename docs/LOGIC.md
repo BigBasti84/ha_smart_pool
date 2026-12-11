@@ -30,6 +30,21 @@ Test mode does not change the state; it is the `test_mode` attribute of the stat
 **Hysteresis.** You leave frost only when outdoor ≥ frost temp + hysteresis (1 °C), and leave extreme frost only when outdoor ≥ extreme temp + hysteresis.
 After frost, the season state returns: mode `auto`, and the schedule is checked (the schedule is not changed during frost).
 
+**Delayed frost exit (since 1.0.10).** Frost entry (none → frost, frost → extreme) is immediate. A frost level is lowered
+(extreme → frost, frost → none) only when its exit condition (outdoor ≥ threshold + hysteresis) has been met **without
+interruption for `frost_exit_delay_minutes` (10 min)**. As soon as the value falls below the exit threshold, the wait
+ends and starts again from zero the next time the condition is met. The start of the wait is stored (`frost_exit_since`
+in the store), so an HA restart does not shorten it. Each step down needs its own wait (extreme → frost → none). While
+waiting, the status stays `frost`/`frost_extreme`, the pump keeps running, and `reason` shows the rest
+("frost exit in 7 min"). With `frost_exit_delay_minutes` = 0 the exit is immediate as before 1.0.10. With no valid
+outdoor source the level is at least frost; `extreme` is kept.
+
+**No frost exit during startup (since 1.0.10).** A (restored) frost level is never lowered before Home Assistant has
+fully started (`EVENT_HOMEASSISTANT_STARTED`) or while the Vistapool control entities are not available (the condition
+that gives `waiting_unavailable` outside frost). No exit wait is started in that time; a wait that was already stored is
+kept (while its condition is met) and continues with the first normal evaluation. `reason` then says "no frost exit
+during startup or while the pool is not available → frost level kept". Frost entry is possible at any time.
+
 **Frost and manual hold.** If the hold is active during frost and the pump still runs (manual + switch on, or another mode with filtration running), the hold is respected.
 If the manual change would stop the pump, frost protection sets `manual` + switch on. The user's speed is kept. This is logged as `frost_override`.
 
@@ -38,6 +53,12 @@ If the manual change would stop the pump, frost protection sets `manual` + switc
 `sensor.weather_station_netatmo_outdoor_temperatur` → `weather.forecast_home` (attribute `temperature`) → `sensor.thermometer_garage_temperatur`.
 A source is invalid when it is unavailable/unknown or its last report is older than the max age (120 min).
 The source in use and the skipped sources are the status attributes `outdoor_source` and `outdoor_skipped`.
+
+**Offset on the fallback sensor (since 1.0.10).** The fallback sensor (garage) reads warmer than outside. When the chain
+ends at `outdoor_temp_fallback_sensor_entity`, `outdoor_fallback_offset_c` (1.5 °C) is subtracted before all decisions
+(3.01 °C read → 1.51 °C used). The offset is not applied to the main sensor and not to the weather entity. The status
+attribute `outdoor_temp` shows the corrected value that was used; `outdoor_source` is unchanged; `reason` (and with it
+the `state` log entries) names the raw value and the offset: "outdoor 1.5 °C (fallback sensor 3.01 °C − 1.5 °C offset)".
 If no source is valid, the integration treats it as frost and sends a high-priority notification.
 
 ## Summer
@@ -196,7 +217,9 @@ User request 2026-12-10: failed writes are retried after some time instead of wa
 - **Frost entry** (outdoor < 2 °C; extreme ≤ −10 °C): at the same evaluation mode `manual`, speed `slow` (extreme:
   `medium`), switch on – no backoff. Pump running check: the pump must draw ≥ 150 W within 60 s; otherwise the state is
   re-applied once, then a high-priority notification and a re-apply on every check (every minute).
-- **Frost exit** (outdoor ≥ frost temp + hysteresis = 3 °C; extreme exit at ≥ −9 °C): mode `auto` (speed and switch are
+- **Frost exit** (outdoor ≥ frost temp + hysteresis = 3 °C; extreme exit at ≥ −9 °C, met without interruption for
+  `frost_exit_delay_minutes` = 10 min, not during HA startup or while the pool is unavailable – see "Delayed frost
+  exit"): mode `auto` (speed and switch are
   not touched, the pool runs its schedule); the schedule is checked and rewritten only if needed. The mode write is
   verified after the settle time (≥ 180 s) and retried after 30/60/120 min if it fails (see above).
 
@@ -248,7 +271,7 @@ first), so the log is still there after an HA restart.
   evaluation only when the value crosses `pump_min_power_w` (pump starts or stops drawing power, or the sensor becomes
   unavailable while running), so `binary_sensor.smart_pool_pump_verified_running` and the pump running check react as
   fast as before. The value itself is read in every evaluation.
-- The store is written only when something changed (delayed 5 s, coalesced): settings, hold, frost level, retry state,
+- The store is written only when something changed (delayed 5 s, coalesced): settings, hold, frost level, start of the frost-exit wait, retry state,
   unavailability statistics, a new day, a new decision log entry. The runtime today and the trusted water temperature
   alone are written at most every 5 minutes, and additionally at pump stop, at the midnight reset, on unload and when HA
   stops. A normal HA stop/restart loses no data; a crash loses at most 5 minutes of runtime.
@@ -274,6 +297,7 @@ first), so the log is still there after an HA restart.
 | `outdoor_temp_sensor_entity` | `sensor.weather_station_netatmo_outdoor_temperatur` | source 1 |
 | `outdoor_weather_entity` | `weather.forecast_home` | fallback 1 (attribute `temperature`) |
 | `outdoor_temp_fallback_sensor_entity` | `sensor.thermometer_garage_temperatur` | fallback 2 |
+| `outdoor_fallback_offset_c` | 1.5 | subtracted from fallback 2 before all frost decisions (since 1.0.10) |
 | `outdoor_max_age_minutes` | 120 | source invalid when older |
 | `solar_excess_sensor_entity` | `binary_sensor.pv_excess_control_pool_heating_active` | PV heating allowed |
 | `notify_service` | empty | e.g. `notify.mobile_app_x`; persistent notifications always |
@@ -291,6 +315,7 @@ first), so the log is still there after an HA restart.
 | `winter_day_start` | 13:00 | start of the day block |
 | `winter_day_length_minutes` | 60 | day block length, 0 = no day block |
 | `frost_temp_c` / `extreme_frost_temp_c` / `frost_hysteresis_c` | 2.0 / −10.0 / 1.0 | |
+| `frost_exit_delay_minutes` | 10 | exit condition must hold this long before a frost level is lowered, 0 = at once (since 1.0.10) |
 | `pump_min_power_w` / `pump_verify_seconds` | 150 / 60 | |
 | `manual_hold_minutes` | 120 | |
 | `verify_timeout_minutes` | 15 | unavailability grace and verify time |

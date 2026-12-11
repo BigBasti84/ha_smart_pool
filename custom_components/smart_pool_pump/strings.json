@@ -39,6 +39,7 @@
           "outdoor_temp_sensor_entity": "Outdoor temperature",
           "outdoor_weather_entity": "Fallback 1: weather entity",
           "outdoor_temp_fallback_sensor_entity": "Fallback 2: temperature sensor",
+          "outdoor_fallback_offset_c": "Fallback 2: offset",
           "outdoor_max_age_minutes": "Max. age of a source",
           "solar_excess_sensor_entity": "PV excess (heating allowed)",
           "notify_service": "Notify service (optional)"
@@ -48,7 +49,8 @@
           "outdoor_weather_entity": "Uses its 'temperature' attribute.",
           "outdoor_max_age_minutes": "A source older than this counts as invalid. No valid source = frost protection.",
           "solar_excess_sensor_entity": "When on in summer, the pump mode is set to heat.",
-          "notify_service": "For example notify.mobile_app_phone. Persistent notifications are always created."
+          "notify_service": "For example notify.mobile_app_phone. Persistent notifications are always created.",
+          "outdoor_fallback_offset_c": "Subtracted from the fallback 2 sensor before all frost decisions (it reads warmer than outside). Not applied to the main sensor or the weather entity."
         }
       },
       "summer": {
@@ -88,6 +90,7 @@
           "frost_temp_c": "Frost below",
           "extreme_frost_temp_c": "Extreme frost at or below",
           "frost_hysteresis_c": "Frost hysteresis",
+          "frost_exit_delay_minutes": "Frost exit delay",
           "pump_min_power_w": "Min. power when running",
           "pump_verify_seconds": "Time to reach the min. power"
         },
@@ -98,7 +101,8 @@
           "winter_day_start": "Start of the short day block. Default 13:00.",
           "winter_day_length_minutes": "Part of the winter runtime that runs as the day block (default 60 min, 0 = no day block).",
           "frost_temp_c": "manual + slow + on, continuously.",
-          "extreme_frost_temp_c": "manual + medium + on."
+          "extreme_frost_temp_c": "manual + medium + on.",
+          "frost_exit_delay_minutes": "A frost level is lowered only after the exit condition (outdoor ≥ threshold + hysteresis) was met without interruption for this time. Frost entry is immediate. 0 = no delay."
         }
       },
       "timing": {
@@ -165,6 +169,7 @@
           "outdoor_temp_sensor_entity": "Outdoor temperature",
           "outdoor_weather_entity": "Fallback 1: weather entity",
           "outdoor_temp_fallback_sensor_entity": "Fallback 2: temperature sensor",
+          "outdoor_fallback_offset_c": "Fallback 2: offset",
           "outdoor_max_age_minutes": "Max. age of a source",
           "solar_excess_sensor_entity": "PV excess (heating allowed)",
           "notify_service": "Notify service (optional)"
@@ -174,7 +179,8 @@
           "outdoor_weather_entity": "Uses its 'temperature' attribute.",
           "outdoor_max_age_minutes": "A source older than this counts as invalid. No valid source = frost protection.",
           "solar_excess_sensor_entity": "When on in summer, the pump mode is set to heat.",
-          "notify_service": "For example notify.mobile_app_phone. Persistent notifications are always created."
+          "notify_service": "For example notify.mobile_app_phone. Persistent notifications are always created.",
+          "outdoor_fallback_offset_c": "Subtracted from the fallback 2 sensor before all frost decisions (it reads warmer than outside). Not applied to the main sensor or the weather entity."
         }
       },
       "summer": {
@@ -214,6 +220,7 @@
           "frost_temp_c": "Frost below",
           "extreme_frost_temp_c": "Extreme frost at or below",
           "frost_hysteresis_c": "Frost hysteresis",
+          "frost_exit_delay_minutes": "Frost exit delay",
           "pump_min_power_w": "Min. power when running",
           "pump_verify_seconds": "Time to reach the min. power"
         },
@@ -224,7 +231,8 @@
           "winter_day_start": "Start of the short day block. Default 13:00.",
           "winter_day_length_minutes": "Part of the winter runtime that runs as the day block (default 60 min, 0 = no day block).",
           "frost_temp_c": "manual + slow + on, continuously.",
-          "extreme_frost_temp_c": "manual + medium + on."
+          "extreme_frost_temp_c": "manual + medium + on.",
+          "frost_exit_delay_minutes": "A frost level is lowered only after the exit condition (outdoor ≥ threshold + hysteresis) was met without interruption for this time. Frost entry is immediate. 0 = no delay."
         }
       },
       "timing": {

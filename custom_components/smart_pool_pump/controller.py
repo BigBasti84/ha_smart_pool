@@ -33,6 +33,7 @@ from .const import (
     CONF_BACKWASH_INTERVAL_WINTER_DAYS,
     CONF_EXTREME_FROST_TEMP_C,
     CONF_FLOW_MEDIUM_M3H,
+    CONF_FROST_EXIT_DELAY_MIN,
     CONF_FROST_HYSTERESIS_C,
     CONF_FROST_TEMP_C,
     CONF_HEAT_MIN_SWITCH_MIN,
@@ -43,6 +44,7 @@ from .const import (
     CONF_INTERVAL_SPEEDS,
     CONF_INTERVAL_STARTS,
     CONF_NOTIFY_SERVICE,
+    CONF_OUTDOOR_FALLBACK_OFFSET_C,
     CONF_OUTDOOR_MAX_AGE_MIN,
     CONF_OUTDOOR_TEMP_FALLBACK_SENSOR,
     CONF_OUTDOOR_TEMP_SENSOR,
@@ -163,6 +165,7 @@ class SmartPoolController:
         self.heat_active = False
         self.heat_changed_at: Optional[datetime] = None
         self.frost_level = L.FROST_NONE
+        self.frost_exit_since: Optional[datetime] = None  # 1.0.10: start of the frost-exit wait
         self.last_threshold_rewrite_day: Optional[str] = None
         self.last_structure_rewrite_day: Optional[str] = None
         self.backoff = self._new_backoff()
@@ -224,6 +227,7 @@ class SmartPoolController:
             frost_temp_c=float(c[CONF_FROST_TEMP_C]),
             extreme_frost_temp_c=float(c[CONF_EXTREME_FROST_TEMP_C]),
             frost_hysteresis_c=float(c[CONF_FROST_HYSTERESIS_C]),
+            frost_exit_delay_min=max(0.0, float(c[CONF_FROST_EXIT_DELAY_MIN])),
         )
 
     def _e(self, key: str) -> str:
@@ -304,6 +308,7 @@ class SmartPoolController:
         self.heat_active = bool(data.get("heat_active", False))
         self.heat_changed_at = _parse_dt(data.get("heat_changed_at"))
         self.frost_level = data.get("frost_level") or L.FROST_NONE
+        self.frost_exit_since = _parse_dt(data.get("frost_exit_since"))
         self.last_threshold_rewrite_day = data.get("last_threshold_rewrite_day")
         self.last_structure_rewrite_day = data.get("last_structure_rewrite_day")
         # 1.0.7: schedule_failed_day / schedule_repair_day (day-long suspension) are replaced by the retry backoff
@@ -330,6 +335,7 @@ class SmartPoolController:
             "heat_active": self.heat_active,
             "heat_changed_at": _iso(self.heat_changed_at),
             "frost_level": self.frost_level,
+            "frost_exit_since": _iso(self.frost_exit_since),
             "last_threshold_rewrite_day": self.last_threshold_rewrite_day,
             "last_structure_rewrite_day": self.last_structure_rewrite_day,
             "retry_backoff": self.backoff.to_dict(),
@@ -550,7 +556,8 @@ class SmartPoolController:
             self.runtime_today += max(0.0, (now - self._count_from).total_seconds() / 60.0)
             self._count_from = now
 
-    def _outdoor(self, now: datetime) -> tuple[Optional[float], Optional[str], list[str]]:
+    def _outdoor(self, now: datetime) -> tuple[Optional[float], Optional[str], list[str], Optional[float], float]:
+        """(value used, source, skipped sources, raw fallback reading or None, fallback offset)."""
         candidates = []
         for key in (CONF_OUTDOOR_TEMP_SENSOR, CONF_OUTDOOR_WEATHER, CONF_OUTDOOR_TEMP_FALLBACK_SENSOR):
             ent = self._e(key)
@@ -563,7 +570,15 @@ class SmartPoolController:
             value = _float(st.attributes.get("temperature")) if ent.startswith("weather.") else _float(st.state)
             seen = getattr(st, "last_reported", None) or st.last_updated
             candidates.append((ent, value, seen))
-        return L.pick_outdoor_source(candidates, now, float(self.cfg[CONF_OUTDOOR_MAX_AGE_MIN]))
+        value, source, skipped = L.pick_outdoor_source(candidates, now, float(self.cfg[CONF_OUTDOOR_MAX_AGE_MIN]))
+        # 1.0.10: the fallback sensor (garage) reads warmer than outside → offset before all decisions
+        offset = _float(self.cfg.get(CONF_OUTDOOR_FALLBACK_OFFSET_C))
+        if offset is None:
+            offset = float(DEFAULTS[CONF_OUTDOOR_FALLBACK_OFFSET_C])
+        value, raw = L.apply_fallback_offset(
+            value, source, self._e(CONF_OUTDOOR_TEMP_SENSOR), self._e(CONF_OUTDOOR_TEMP_FALLBACK_SENSOR), offset
+        )
+        return value, source, skipped, raw, offset
 
     def _raw_schedule(self) -> list[tuple[Optional[int], Optional[int]]]:
         """Interval times as the pool reports them (None = unknown/unavailable)."""
@@ -683,7 +698,7 @@ class SmartPoolController:
             self.hold_until = None
             self._log("hold_end", "", "", "", "manual hold expired → automatic", always=True)
 
-        outdoor, source, skipped = self._outdoor(now)
+        outdoor, source, skipped, outdoor_raw, outdoor_offset = self._outdoor(now)
         schedule, speeds = self._active_schedule()
         mode = self._value(self._e(CONF_PUMP_MODE_SELECT))
         switch_val = self._value(self._e(CONF_PUMP_SWITCH))
@@ -717,6 +732,12 @@ class SmartPoolController:
             force_schedule=self.force_schedule,
             active_raw=self._raw_schedule(),
             schedule_readable=schedule_readable,
+            frost_exit_since=self.frost_exit_since,
+            # 1.0.10: never lower a (restored) frost level before HA has fully started or
+            # while the pool is not available; frost entry is always possible
+            frost_exit_allowed=self._started and pool_available,
+            outdoor_raw=outdoor_raw,
+            outdoor_offset=outdoor_offset,
         )
         d = L.decide(inputs, cfg)
         prev_status = self.status
@@ -729,6 +750,7 @@ class SmartPoolController:
         self.decision = d
         self.status = d.status
         self.frost_level = d.frost_level
+        self.frost_exit_since = d.frost_exit_since
         if self.season == SEASON_SUMMER:
             self.heat_active, self.heat_changed_at = d.heat_active, d.heat_changed_at
         else:

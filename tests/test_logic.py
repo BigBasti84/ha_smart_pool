@@ -677,7 +677,9 @@ def test_heat_target_only_in_summer_while_heating():
 
 def test_frost_exit_writes_mode_auto():
     """Frost exit: mode back to auto (a failed write is retried by the backoff, not frost-exempt)."""
-    d = L.decide(inputs(season="winter", outdoor_temp=3.0, prev_frost_level=L.FROST), CFG)
+    # 1.0.10: the exit condition must have been met for frost_exit_delay_min (10 min)
+    d = L.decide(inputs(season="winter", outdoor_temp=3.0, prev_frost_level=L.FROST,
+                        frost_exit_since=NOON - timedelta(minutes=10)), CFG)
     assert d.frost_level == L.FROST_NONE and d.mode == "auto" and d.switch is None
     still = L.decide(inputs(season="winter", outdoor_temp=2.9, prev_frost_level=L.FROST), CFG)
     assert still.frost_level == L.FROST and still.mode == "manual" and still.switch is True
@@ -714,3 +716,156 @@ def test_unknown_times_from_available_entities_still_reported():
         "interval 3 has an unknown/invalid time",
     ]
     assert d.schedule is not None and d.schedule_repair
+
+
+# ---------------------------------------------------------------------------
+# 1.0.10: delayed frost exit, offset on the fallback sensor, no frost exit during startup
+# ---------------------------------------------------------------------------
+T0 = datetime(2026, 12, 11, 19, 0)
+
+
+def _winter(temp, prev, at, **kw):
+    return L.decide(inputs(season="winter", now=at, outdoor_temp=temp, prev_frost_level=prev, **kw), CFG)
+
+
+def test_frost_exit_is_delayed():
+    d = _winter(3.2, L.FROST, T0)
+    assert d.frost_level == L.FROST and d.status == L.STATUS_FROST
+    assert d.frost_exit_since == T0 and d.frost_exit_wait_min == 10
+    assert d.mode == "manual" and d.switch is True and d.speed == "slow"  # pump keeps running
+    assert "frost exit in 10 min" in d.reason
+    d = _winter(3.2, L.FROST, T0 + timedelta(minutes=3), frost_exit_since=d.frost_exit_since)
+    assert d.frost_level == L.FROST and d.frost_exit_since == T0
+    assert "frost exit in 7 min" in d.reason
+    d = _winter(3.2, L.FROST, T0 + timedelta(minutes=9, seconds=59), frost_exit_since=T0)
+    assert d.frost_level == L.FROST and d.frost_exit_wait_min == 1
+    d = _winter(3.2, L.FROST, T0 + timedelta(minutes=10), frost_exit_since=T0)
+    assert d.frost_level == L.FROST_NONE and d.status == L.STATUS_WINTER_NORMAL and d.mode == "auto"
+    assert d.frost_exit_since is None and d.frost_exit_wait_min is None
+
+
+def test_frost_exit_wait_restarts_below_the_exit_threshold():
+    d = _winter(2.9, L.FROST, T0 + timedelta(minutes=8), frost_exit_since=T0)
+    assert d.frost_level == L.FROST and d.frost_exit_since is None and d.frost_exit_wait_min is None
+    assert "frost exit in" not in d.reason
+    later = T0 + timedelta(minutes=9)
+    d = _winter(3.0, L.FROST, later, frost_exit_since=d.frost_exit_since)
+    assert d.frost_level == L.FROST and d.frost_exit_since == later and d.frost_exit_wait_min == 10
+    # without the interruption the level would have been lowered at minute 10
+    d = _winter(3.0, L.FROST, T0 + timedelta(minutes=10), frost_exit_since=later)
+    assert d.frost_level == L.FROST
+    d = _winter(3.0, L.FROST, later + timedelta(minutes=10), frost_exit_since=later)
+    assert d.frost_level == L.FROST_NONE
+
+
+def test_frost_exit_wait_survives_a_restart():
+    """The stored start is used: a restart neither shortens nor restarts the wait."""
+    d = _winter(4.0, L.FROST, T0 + timedelta(minutes=6), frost_exit_since=T0)
+    assert d.frost_level == L.FROST and d.frost_exit_since == T0 and d.frost_exit_wait_min == 4
+    # a start in the future (clock change) does not count
+    d = _winter(4.0, L.FROST, T0, frost_exit_since=T0 + timedelta(hours=1))
+    assert d.frost_level == L.FROST and d.frost_exit_since == T0 and d.frost_exit_wait_min == 10
+
+
+def test_frost_entry_stays_immediate():
+    d = _winter(1.9, L.FROST_NONE, T0)
+    assert d.frost_level == L.FROST and d.switch is True and d.frost_exit_since is None
+    d = _winter(-10.0, L.FROST, T0, frost_exit_since=T0 - timedelta(minutes=5))
+    assert d.frost_level == L.FROST_EXTREME and d.speed == "medium" and d.frost_exit_since is None
+    # entry also during startup / pool not available
+    d = _winter(1.9, L.FROST_NONE, T0, frost_exit_allowed=False, pool_available=False)
+    assert d.frost_level == L.FROST and d.status == L.STATUS_FROST and d.switch is True
+
+
+def test_extreme_frost_is_lowered_one_step_per_wait():
+    d = _winter(-9.0, L.FROST_EXTREME, T0)
+    assert d.frost_level == L.FROST_EXTREME and d.speed == "medium" and d.frost_exit_wait_min == 10
+    d = _winter(-9.0, L.FROST_EXTREME, T0 + timedelta(minutes=10), frost_exit_since=T0)
+    assert d.frost_level == L.FROST and d.speed == "slow" and d.frost_exit_since is None
+    # warm enough for both steps: extreme → frost, then a new full wait for frost → none
+    at = T0 + timedelta(minutes=10)
+    d = _winter(5.0, L.FROST_EXTREME, at, frost_exit_since=T0)
+    assert d.frost_level == L.FROST and d.frost_exit_since == at and d.frost_exit_wait_min == 10
+    d = _winter(5.0, L.FROST, at + timedelta(minutes=10), frost_exit_since=at)
+    assert d.frost_level == L.FROST_NONE
+
+
+def test_no_source_keeps_extreme_and_clears_the_wait():
+    assert L.frost_level_delayed(None, L.FROST_EXTREME, CFG, T0, T0 - timedelta(minutes=5)) == (
+        L.FROST_EXTREME, None, None, False)
+    assert L.frost_level_delayed(None, L.FROST_NONE, CFG, T0)[0] == L.FROST
+
+
+def test_frost_exit_delay_zero_is_immediate():
+    cfg = L.LogicConfig(frost_exit_delay_min=0)
+    assert L.frost_level_delayed(3.0, L.FROST, cfg, T0) == (L.FROST_NONE, None, None, False)
+    assert L.frost_level_delayed(5.0, L.FROST_EXTREME, cfg, T0) == (L.FROST_NONE, None, None, False)
+    assert L.frost_level_delayed(2.9, L.FROST, cfg, T0)[0] == L.FROST
+
+
+def test_no_frost_exit_during_startup_or_while_pool_unavailable():
+    # exit condition met for longer than the delay, but exit not allowed → level kept
+    d = _winter(6.0, L.FROST, T0, frost_exit_since=T0 - timedelta(minutes=30), frost_exit_allowed=False)
+    assert d.frost_level == L.FROST and d.status == L.STATUS_FROST and d.frost_exit_blocked
+    assert d.frost_exit_since == T0 - timedelta(minutes=30)  # stored wait is kept, not shortened
+    assert "no frost exit during startup" in d.reason
+    # no wait is started while exit is not allowed
+    d = _winter(6.0, L.FROST, T0, frost_exit_allowed=False, pool_available=False)
+    assert d.frost_level == L.FROST and d.frost_exit_since is None and d.frost_exit_wait_min is None
+    d = _winter(-5.0, L.FROST_EXTREME, T0, frost_exit_allowed=False)
+    assert d.frost_level == L.FROST_EXTREME
+    # the first normal evaluation starts the wait (rule 1)
+    d = _winter(6.0, L.FROST, T0 + timedelta(minutes=1))
+    assert d.frost_level == L.FROST and d.frost_exit_wait_min == 10
+
+
+def test_fallback_offset_only_for_the_fallback_sensor():
+    main, weather, garage = "sensor.netatmo", "weather.forecast_home", "sensor.garage"
+    assert L.apply_fallback_offset(3.01, garage, main, garage, 1.5) == (1.51, 3.01)
+    assert L.apply_fallback_offset(3.01, main, main, garage, 1.5) == (3.01, None)
+    assert L.apply_fallback_offset(3.01, weather, main, garage, 1.5) == (3.01, None)
+    assert L.apply_fallback_offset(None, None, main, garage, 1.5) == (None, None)
+    assert L.apply_fallback_offset(3.01, main, main, main, 1.5) == (3.01, None)  # same entity as main
+    assert L.apply_fallback_offset(3.01, garage, main, "", 1.5) == (3.01, None)
+    # the corrected value decides: 3.4 raw − 1.5 = 1.9 → frost entry
+    used, raw = L.apply_fallback_offset(3.4, garage, main, garage, 1.5)
+    d = _winter(used, L.FROST_NONE, T0, outdoor_raw=raw, outdoor_offset=1.5)
+    assert d.frost_level == L.FROST
+    assert "fallback sensor 3.40 °C − 1.5 °C offset" in d.reason
+
+
+def test_live_2026_12_11_restart_keeps_frost():
+    """Restored `frost`; fallback 3.01 °C during startup; then the main sensor with 2.0 °C."""
+    main, garage = "sensor.weather_station_netatmo_outdoor_temperatur", "sensor.thermometer_garage_temperatur"
+    start = datetime(2026, 12, 11, 19, 1, 35)
+    chain = [(main, None, None), ("weather.forecast_home", None, None), (garage, 3.01, start)]
+    value, source, _ = L.pick_outdoor_source(chain, start, 120)
+    used, raw = L.apply_fallback_offset(value, source, main, garage, 1.5)
+    assert (used, raw, source) == (1.51, 3.01, garage)
+    # startup: HA not started, pool not loaded
+    d = _winter(used, L.FROST, start, frost_exit_allowed=False, pool_available=False,
+                outdoor_raw=raw, outdoor_offset=1.5)
+    assert d.frost_level == L.FROST and d.status == L.STATUS_FROST and d.frost_exit_since is None
+    # even without the offset the startup evaluation keeps the restored level
+    d0 = _winter(3.01, L.FROST, start, frost_exit_allowed=False, pool_available=False)
+    assert d0.frost_level == L.FROST and d0.frost_exit_blocked and d0.frost_exit_since is None
+    # 19:01:43 main sensor back with 2.0 °C (< 3.0 exit threshold) → still frost, pump on
+    back = datetime(2026, 12, 11, 19, 1, 43)
+    chain = [(main, 2.0, back), ("weather.forecast_home", None, None), (garage, 3.01, start)]
+    value, source, _ = L.pick_outdoor_source(chain, back, 120)
+    used, raw = L.apply_fallback_offset(value, source, main, garage, 1.5)
+    assert (used, raw, source) == (2.0, None, main)
+    d = _winter(used, d.frost_level, back, frost_exit_since=d.frost_exit_since)
+    assert d.frost_level == L.FROST and d.status == L.STATUS_FROST
+    assert d.mode == "manual" and d.switch is True and d.frost_exit_since is None
+    # same at 19:02:10, when 1.0.9 wrote mode auto
+    d = _winter(2.0, d.frost_level, datetime(2026, 12, 11, 19, 2, 10), frost_exit_since=d.frost_exit_since)
+    assert d.status == L.STATUS_FROST and d.mode == "manual"
+
+
+def test_new_options_have_defaults():
+    from conftest import const as C
+
+    assert C.DEFAULTS[C.CONF_FROST_EXIT_DELAY_MIN] == 10
+    assert C.DEFAULTS[C.CONF_OUTDOOR_FALLBACK_OFFSET_C] == 1.5
+    assert CFG.frost_exit_delay_min == 10

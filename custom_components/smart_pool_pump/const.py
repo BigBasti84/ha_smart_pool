@@ -33,6 +33,7 @@ CONF_OUTDOOR_TEMP_SENSOR = "outdoor_temp_sensor_entity"
 CONF_OUTDOOR_WEATHER = "outdoor_weather_entity"
 CONF_OUTDOOR_TEMP_FALLBACK_SENSOR = "outdoor_temp_fallback_sensor_entity"
 CONF_OUTDOOR_MAX_AGE_MIN = "outdoor_max_age_minutes"
+CONF_OUTDOOR_FALLBACK_OFFSET_C = "outdoor_fallback_offset_c"  # 1.0.10
 CONF_SOLAR_EXCESS_SENSOR = "solar_excess_sensor_entity"
 CONF_NOTIFY_SERVICE = "notify_service"
 
@@ -59,6 +60,7 @@ CONF_WINTER_DAY_LENGTH_MIN = "winter_day_length_minutes"
 CONF_FROST_TEMP_C = "frost_temp_c"
 CONF_EXTREME_FROST_TEMP_C = "extreme_frost_temp_c"
 CONF_FROST_HYSTERESIS_C = "frost_hysteresis_c"
+CONF_FROST_EXIT_DELAY_MIN = "frost_exit_delay_minutes"  # 1.0.10
 CONF_PUMP_MIN_POWER_W = "pump_min_power_w"
 CONF_PUMP_VERIFY_S = "pump_verify_seconds"
 
@@ -94,6 +96,7 @@ DEFAULTS: dict[str, object] = {
     CONF_OUTDOOR_WEATHER: "weather.forecast_home",
     CONF_OUTDOOR_TEMP_FALLBACK_SENSOR: "sensor.thermometer_garage_temperatur",
     CONF_OUTDOOR_MAX_AGE_MIN: 120,
+    CONF_OUTDOOR_FALLBACK_OFFSET_C: 1.5,
     CONF_SOLAR_EXCESS_SENSOR: "binary_sensor.pv_excess_control_pool_heating_active",
     CONF_NOTIFY_SERVICE: "",
     CONF_POOL_VOLUME_M3: 45.0,
@@ -116,6 +119,7 @@ DEFAULTS: dict[str, object] = {
     CONF_FROST_TEMP_C: 2.0,
     CONF_EXTREME_FROST_TEMP_C: -10.0,
     CONF_FROST_HYSTERESIS_C: 1.0,
+    CONF_FROST_EXIT_DELAY_MIN: 10,
     CONF_PUMP_MIN_POWER_W: 150,
     CONF_PUMP_VERIFY_S: 60,
     CONF_HOLD_DURATION_MIN: 120,

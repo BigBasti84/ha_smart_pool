@@ -19,6 +19,7 @@ interval read from the pool counts as unused (`normalize_active`).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
@@ -471,6 +472,8 @@ class LogicConfig:
     frost_temp_c: float = 2.0
     extreme_frost_temp_c: float = -10.0
     frost_hysteresis_c: float = 1.0
+    # 1.0.10: a frost level is lowered only after the exit condition held this long (0 = at once)
+    frost_exit_delay_min: float = 10.0
 
 
 @dataclass
@@ -500,6 +503,15 @@ class LogicInputs:
     # 1.0.9: False while the pool's schedule entities are unavailable/missing or HA has not
     # fully started: the schedule is then neither validated nor rewritten/repaired
     schedule_readable: bool = True
+    # 1.0.10: start of the running frost-exit wait (stored by the controller, None = no wait)
+    frost_exit_since: Optional[datetime] = None
+    # 1.0.10: False before HA has fully started or while the pool is not available:
+    # a (restored) frost level is then never lowered. Frost entry is always possible.
+    frost_exit_allowed: bool = True
+    # 1.0.10: set when outdoor_temp comes from the fallback sensor (raw reading and the
+    # offset already subtracted from outdoor_temp); only used for the reason text
+    outdoor_raw: Optional[float] = None
+    outdoor_offset: float = 0.0
 
 
 @dataclass
@@ -527,6 +539,9 @@ class Decision:
     planned_speed: Optional[str] = None  # speed of the season's planned schedule
     schedule_matches: bool = False  # planned == active, slot by slot (1.0.6)
     pool_slots: List[Interval] = field(default_factory=list)  # season plan in pool slot order with fillers (1.0.7)
+    frost_exit_since: Optional[datetime] = None  # running frost-exit wait, to be stored (1.0.10)
+    frost_exit_wait_min: Optional[int] = None  # minutes until the frost level is lowered (1.0.10)
+    frost_exit_blocked: bool = False  # exit condition met but startup / pool not available (1.0.10)
 
 
 # ---------------------------------------------------------------------------
@@ -546,6 +561,76 @@ def frost_level(outdoor: Optional[float], prev: str, cfg: LogicConfig) -> str:
         prev in (FROST, FROST_EXTREME) and outdoor < cfg.frost_temp_c + hyst
     )
     return FROST if frost else FROST_NONE
+
+
+_FROST_RANK = {FROST_NONE: 0, FROST: 1, FROST_EXTREME: 2}
+_FROST_BY_RANK = (FROST_NONE, FROST, FROST_EXTREME)
+
+
+def apply_fallback_offset(
+    value: Optional[float],
+    source: Optional[str],
+    main_entity: Optional[str],
+    fallback_entity: Optional[str],
+    offset_c: float,
+) -> Tuple[Optional[float], Optional[float]]:
+    """Correct the reading of the fallback outdoor sensor (it reads warmer than outside).
+
+    Returns (value used for all decisions, raw reading or None when no offset was applied).
+    The offset is subtracted only when the chosen source is the fallback sensor; never
+    for the main sensor or the weather entity.
+    """
+    if value is None or not source or not fallback_entity:
+        return value, None
+    if source != fallback_entity or source == main_entity:
+        return value, None
+    return round(value - float(offset_c), 2), value
+
+
+def frost_level_delayed(
+    outdoor: Optional[float],
+    prev: str,
+    cfg: LogicConfig,
+    now: datetime,
+    exit_since: Optional[datetime] = None,
+    exit_allowed: bool = True,
+) -> Tuple[str, Optional[datetime], Optional[int], bool]:
+    """Frost level with immediate entry and delayed exit (1.0.10).
+
+    Returns (level, start of the running exit wait or None, minutes left of the wait or
+    None, exit blocked).
+
+    - Entry (none → frost, frost → extreme) is immediate, as before.
+    - A level is lowered one step (extreme → frost, frost → none) only when its exit
+      condition (outdoor ≥ threshold + hysteresis) has been met without interruption
+      for `frost_exit_delay_min`. The wait restarts as soon as the condition is not met.
+    - While `exit_allowed` is False (HA not fully started, pool not available) a level
+      is never lowered and no wait is started; a stored wait is kept while the exit
+      condition is met.
+    - No valid outdoor source: at least frost, a higher previous level is kept.
+    """
+    if prev not in _FROST_RANK:
+        prev = FROST_NONE
+    raw = frost_level(outdoor, prev, cfg)
+    if outdoor is None and _FROST_RANK[prev] > _FROST_RANK[raw]:
+        raw = prev
+    if _FROST_RANK[raw] >= _FROST_RANK[prev]:
+        return raw, None, None, False  # entry or unchanged: exit condition not met → no wait
+    # exit condition of the previous level is met
+    if not exit_allowed:
+        return prev, exit_since, None, True
+    delay = max(0.0, float(cfg.frost_exit_delay_min))
+    since = exit_since if exit_since is not None and exit_since <= now else now
+    elapsed = (now - since).total_seconds() / 60.0
+    if elapsed < delay:
+        return prev, since, max(1, int(math.ceil(delay - elapsed))), False
+    level = _FROST_BY_RANK[_FROST_RANK[prev] - 1]
+    if _FROST_RANK[raw] < _FROST_RANK[level]:
+        # next step down (extreme → frost → none) needs its own full wait
+        if delay <= 0:
+            return raw, None, None, False
+        return level, now, max(1, int(math.ceil(delay))), False
+    return level, None, None, False
 
 
 def summer_target_runtime(cfg: LogicConfig, water_temp: Optional[float]) -> int:
@@ -714,7 +799,10 @@ def next_heat_state(inputs: LogicInputs, cfg: LogicConfig, allowed: bool) -> Tup
 # ---------------------------------------------------------------------------
 def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
     summer = inputs.season == "summer"
-    level = frost_level(inputs.outdoor_temp, inputs.prev_frost_level, cfg)
+    level, exit_since, exit_wait, exit_blocked = frost_level_delayed(
+        inputs.outdoor_temp, inputs.prev_frost_level, cfg, inputs.now,
+        inputs.frost_exit_since, inputs.frost_exit_allowed,
+    )
     minute = inputs.now.hour * 60 + inputs.now.minute
     target = summer_target_runtime(cfg, inputs.water_temp) if summer else int(cfg.winter_runtime)
     plan_notes: List[str] = []
@@ -730,11 +818,16 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
     planned_slots = [iv if iv is not None else UNUSED for iv in normalize_active(slots)]
     matches = schedule_matches(list(inputs.active_schedule), list(inputs.active_speeds), slots, planned_speed)
     temp_txt = "no valid source" if inputs.outdoor_temp is None else f"{inputs.outdoor_temp:.1f} °C"
+    if inputs.outdoor_temp is not None and inputs.outdoor_raw is not None:
+        temp_txt += f" (fallback sensor {inputs.outdoor_raw:.2f} °C − {inputs.outdoor_offset:g} °C offset)"
 
     def base(**kwargs) -> Decision:
         kwargs.setdefault("heat_changed_at", inputs.heat_changed_at if summer else None)
         return Decision(
             frost_level=level,
+            frost_exit_since=exit_since,
+            frost_exit_wait_min=exit_wait,
+            frost_exit_blocked=exit_blocked,
             target_runtime=target,
             planned_schedule=planned_slots,
             schedule_problems=schedule_problems,
@@ -748,8 +841,14 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
     if level != FROST_NONE:
         speed = "medium" if level == FROST_EXTREME else "slow"
         status = STATUS_FROST_EXTREME if level == FROST_EXTREME else STATUS_FROST
+        exit_at = (cfg.extreme_frost_temp_c if level == FROST_EXTREME else cfg.frost_temp_c) + cfg.frost_hysteresis_c
         if inputs.outdoor_temp is None:
             why = "no valid outdoor temperature source → treated as frost"
+        elif exit_blocked:
+            why = (f"outdoor {temp_txt} ≥ {exit_at:g} °C, but no frost exit during startup or while the pool "
+                   f"is not available → frost level kept")
+        elif exit_wait is not None:
+            why = f"outdoor {temp_txt} ≥ {exit_at:g} °C, frost exit in {exit_wait} min"
         elif level == FROST_EXTREME:
             why = f"outdoor {temp_txt} ≤ {cfg.extreme_frost_temp_c} °C (+{cfg.frost_hysteresis_c} hysteresis)"
         else:

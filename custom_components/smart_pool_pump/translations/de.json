@@ -39,6 +39,7 @@
           "outdoor_temp_sensor_entity": "Außentemperatur",
           "outdoor_weather_entity": "Ersatz 1: Wetter-Entität",
           "outdoor_temp_fallback_sensor_entity": "Ersatz 2: Temperatursensor",
+          "outdoor_fallback_offset_c": "Ersatz 2: Abzug",
           "outdoor_max_age_minutes": "Max. Alter einer Quelle",
           "solar_excess_sensor_entity": "PV-Überschuss (Heizen erlaubt)",
           "notify_service": "Benachrichtigungsdienst (optional)"
@@ -48,7 +49,8 @@
           "outdoor_weather_entity": "Verwendet das Attribut 'temperature'.",
           "outdoor_max_age_minutes": "Ältere Quellen gelten als ungültig. Keine gültige Quelle = Frostschutz.",
           "solar_excess_sensor_entity": "Wenn an (Sommer), wird der Pumpenmodus heat gesetzt.",
-          "notify_service": "Z. B. notify.mobile_app_phone. Persistente Benachrichtigungen werden immer erstellt."
+          "notify_service": "Z. B. notify.mobile_app_phone. Persistente Benachrichtigungen werden immer erstellt.",
+          "outdoor_fallback_offset_c": "Wird vom Wert des Ersatzsensors 2 vor allen Frostentscheidungen abgezogen (er misst wärmer als außen). Gilt nicht für den Hauptsensor und die Wetter-Entität."
         }
       },
       "summer": {
@@ -88,6 +90,7 @@
           "frost_temp_c": "Frost unter",
           "extreme_frost_temp_c": "Starker Frost ab",
           "frost_hysteresis_c": "Frost-Hysterese",
+          "frost_exit_delay_minutes": "Verzögerung Frostende",
           "pump_min_power_w": "Min. Leistung bei Lauf",
           "pump_verify_seconds": "Zeit bis zur min. Leistung"
         },
@@ -98,7 +101,8 @@
           "winter_day_start": "Start des kurzen Tagesblocks. Standard 13:00.",
           "winter_day_length_minutes": "Anteil der Winterlaufzeit, der als Tagesblock läuft (Standard 60 min, 0 = kein Tagesblock).",
           "frost_temp_c": "manual + slow + an, dauerhaft.",
-          "extreme_frost_temp_c": "manual + medium + an."
+          "extreme_frost_temp_c": "manual + medium + an.",
+          "frost_exit_delay_minutes": "Eine Froststufe wird erst gesenkt, wenn die Ausstiegsbedingung (außen ≥ Schwelle + Hysterese) so lange ununterbrochen erfüllt war. Frostbeginn gilt sofort. 0 = keine Verzögerung."
         }
       },
       "timing": {
@@ -165,6 +169,7 @@
           "outdoor_temp_sensor_entity": "Außentemperatur",
           "outdoor_weather_entity": "Ersatz 1: Wetter-Entität",
           "outdoor_temp_fallback_sensor_entity": "Ersatz 2: Temperatursensor",
+          "outdoor_fallback_offset_c": "Ersatz 2: Abzug",
           "outdoor_max_age_minutes": "Max. Alter einer Quelle",
           "solar_excess_sensor_entity": "PV-Überschuss (Heizen erlaubt)",
           "notify_service": "Benachrichtigungsdienst (optional)"
@@ -174,7 +179,8 @@
           "outdoor_weather_entity": "Verwendet das Attribut 'temperature'.",
           "outdoor_max_age_minutes": "Ältere Quellen gelten als ungültig. Keine gültige Quelle = Frostschutz.",
           "solar_excess_sensor_entity": "Wenn an (Sommer), wird der Pumpenmodus heat gesetzt.",
-          "notify_service": "Z. B. notify.mobile_app_phone. Persistente Benachrichtigungen werden immer erstellt."
+          "notify_service": "Z. B. notify.mobile_app_phone. Persistente Benachrichtigungen werden immer erstellt.",
+          "outdoor_fallback_offset_c": "Wird vom Wert des Ersatzsensors 2 vor allen Frostentscheidungen abgezogen (er misst wärmer als außen). Gilt nicht für den Hauptsensor und die Wetter-Entität."
         }
       },
       "summer": {
@@ -214,6 +220,7 @@
           "frost_temp_c": "Frost unter",
           "extreme_frost_temp_c": "Starker Frost ab",
           "frost_hysteresis_c": "Frost-Hysterese",
+          "frost_exit_delay_minutes": "Verzögerung Frostende",
           "pump_min_power_w": "Min. Leistung bei Lauf",
           "pump_verify_seconds": "Zeit bis zur min. Leistung"
         },
@@ -224,7 +231,8 @@
           "winter_day_start": "Start des kurzen Tagesblocks. Standard 13:00.",
           "winter_day_length_minutes": "Anteil der Winterlaufzeit, der als Tagesblock läuft (Standard 60 min, 0 = kein Tagesblock).",
           "frost_temp_c": "manual + slow + an, dauerhaft.",
-          "extreme_frost_temp_c": "manual + medium + an."
+          "extreme_frost_temp_c": "manual + medium + an.",
+          "frost_exit_delay_minutes": "Eine Froststufe wird erst gesenkt, wenn die Ausstiegsbedingung (außen ≥ Schwelle + Hysterese) so lange ununterbrochen erfüllt war. Frostbeginn gilt sofort. 0 = keine Verzögerung."
         }
       },
       "timing": {

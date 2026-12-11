@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.10] - 2026-12-11 – Delayed frost exit, offset on the fallback outdoor sensor, no frost exit during startup
+
+Frost protection hardening (P8). Frost entry is unchanged and stays immediate.
+
+Seen live 2026-12-11 at the 19:00 HA restart: the status was `frost` (Netatmo 1.9 °C). During startup the Netatmo sensor was not loaded yet and the fallback `sensor.thermometer_garage_temperatur` (3.01 °C, the garage is warmer than outside) reached the exit threshold (3.0 °C), so the frost level dropped to none. When Netatmo came back with 2.0 °C, the hysteresis no longer applied, the status became `winter_normal` and `select.pool_pumpenmodus → auto` was written at 19:02:10 – about 1 °C too early.
+
+### Changed
+- **Delayed frost exit.** A frost level is lowered (frost → none, extreme → frost) only when the exit condition (outdoor ≥ threshold + hysteresis) has been met without interruption for `frost_exit_delay_minutes` (new option, step "Winter and frost protection", default 10; 0 = immediate as before). The wait restarts as soon as the value falls below the exit threshold. The start of the wait is stored, so a restart does not shorten it. Each step down needs its own wait. While waiting the status stays `frost`/`frost_extreme`, the pump keeps running and `reason` shows e.g. "frost exit in 7 min".
+- **Offset on the fallback sensor.** When the outdoor source chain ends at the fallback sensor (`outdoor_temp_fallback_sensor_entity`), `outdoor_fallback_offset_c` (new option, step "Sources and notifications", default 1.5 °C) is subtracted before all decisions. Not applied to the main sensor and not to the weather entity. `reason` and the `state` log entries name the raw value and the offset ("outdoor 1.5 °C (fallback sensor 3.01 °C − 1.5 °C offset)").
+- **No frost exit during startup.** A (restored) frost level is never lowered before Home Assistant has fully started or while the Vistapool control entities are not available (the `waiting_unavailable` condition). No exit wait starts in that time; afterwards the normal evaluation decides with the delayed exit. Frost entry is possible at any time.
+- With no valid outdoor source the level is at least frost as before; a previous `extreme` level is now kept (before: lowered to frost at once).
+- Existing config entries get the defaults (10 min, 1.5 °C); both values can be changed in the options.
+
+### Added
+- Unit tests: delayed exit (countdown, restart of the wait, stored start, one step per wait, delay 0), immediate entry, no exit during startup / pool unavailable, fallback offset only for the fallback sensor, and the live sequence from 2026-12-11 (restored `frost`, fallback 3.01 °C during startup, then main sensor 2.0 °C → stays `frost`) (121 tests).
+- `docs/LOGIC.md`: "Delayed frost exit", "No frost exit during startup", "Offset on the fallback sensor", new options.
+
+### Dashboard notes
+- No new, renamed or removed entities.
+- Two new options (integration options, no entities): `frost_exit_delay_minutes` (default 10) and `outdoor_fallback_offset_c` (default 1.5).
+- `sensor.smart_pool_status`: attribute `outdoor_temp` shows the value actually used (fallback sensor reading minus the offset when the fallback sensor is the source); `outdoor_source` unchanged. Attribute `reason` can now contain "frost exit in N min", "no frost exit during startup or while the pool is not available → frost level kept" and "(fallback sensor X °C − 1.5 °C offset)". The state stays `frost`/`frost_extreme` during the exit wait (at least 10 minutes longer than before).
+
 ## [1.0.9] - 2026-12-11 – Fewer evaluations and store writes, persistent decision log, no startup "schedule problem"
 
 The pump control (decisions and writes) is unchanged.
