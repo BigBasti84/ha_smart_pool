@@ -4,6 +4,21 @@ The integration controls a **Vistapool** pool controller through its built-in HA
 The decision is a pure function, `logic.decide(inputs, config) → Decision`, in `custom_components/smart_pool_pump/logic.py`
 (unit tests in `tests/`). `controller.py` collects the inputs, writes the result and verifies it.
 
+Code layout since 1.0.11 (structure only, same behaviour): `SmartPoolController` in `controller.py` keeps the lifecycle
+(setup/unload, triggers, store, settings) and runs the evaluation; its parts are mixins in their own modules:
+
+| Module | Contents |
+|---|---|
+| `pool_state.py` | configured entities, reading states, outdoor source, active schedule, `LogicInputs` of one evaluation |
+| `writer.py` | write batch (`_apply`), safe schedule write order (`_write_schedule`), single write with own-write marking (`_write`), retry backoff bookkeeping |
+| `verification.py` | read-back verification (`_verify`), re-apply, revert handling, pump power check (`_check_pump`) |
+| `manual.py` | manual-change detection (`_on_hw_change`), manual hold |
+| `notifications.py` | decision log (`_log`), logbook, notifications (`_notify` / `_resolve`) |
+| `status.py` | status attributes, backwash reminder, entity update signal |
+| `util.py` | shared helpers and the logger (logger name unchanged: `custom_components.smart_pool_pump.controller`) |
+
+Controller tests: `tests/test_controller.py` on stubbed HA (`tests/ha_stubs.py`).
+
 ## Priorities
 
 1. **Frost protection** (summer and winter)

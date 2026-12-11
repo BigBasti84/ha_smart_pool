@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.11] - 2026-12-11 – Controller tests, controller.py split into modules (structure only)
+
+Structure change only (P6). Decisions, writes, timings, log entries and texts, notifications, entity IDs, states, attributes, services, options and the store format are unchanged (no store migration).
+
+### Added
+- Controller tests on stubbed Home Assistant (`tests/test_controller.py`, `tests/ha_stubs.py`), written and green against the 1.0.10 controller before the split: one evaluation run (decision → writes → status attributes), `_apply` (batch order, schedule write order, own-write marking), `_verify` (verified / reverted / re-apply / backoff), manual-change detection (own vs. foreign context, revert during verification, mode in flight), notifications (once per key), frost override and the 1.0.10 startup/exit rules (181 tests in total, unchanged after the split).
+
+### Changed
+- `controller.py` (1,277 → 453 lines) keeps the lifecycle (setup/unload, triggers, store, settings) and the evaluation run. Its parts moved unchanged into mixin modules: `pool_state.py` (reading the pool, inputs of one evaluation), `writer.py` (write batch, schedule write order, retry backoff bookkeeping), `verification.py` (read-back verification, re-apply, pump power check), `manual.py` (manual-change detection, manual hold), `notifications.py` (decision log, logbook, notifications), `status.py` (status attributes, backwash reminder), `util.py` (helpers, logger).
+- Long methods are broken into named steps: `_async_evaluate` (→ `_read_pool`, `_logic_inputs`, `_adopt_decision`, `_notify_conditions`), `_apply` (→ `_writes_needed`, `_without_waiting`, `_write_batch`, `_track_batch`), `_verify` (→ `_verify_one`, `_reapply_mismatch`, `_handle_revert`, `_conclude`, `_on_verified`). No controller method is longer than 60 lines.
+- The logger name stays `custom_components.smart_pool_pump.controller` for all controller modules.
+- `docs/LOGIC.md` and `README.md` name the new modules.
+
+### Dashboard notes
+- No new, renamed or removed entities.
+- No changed states, attributes, units, services or options.
+
 ## [1.0.10] - 2026-12-11 – Delayed frost exit, offset on the fallback outdoor sensor, no frost exit during startup
 
 Frost protection hardening (P8). Frost entry is unchanged and stays immediate.

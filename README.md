@@ -16,7 +16,9 @@ decision log. See `docs/LOGIC.md`.
 ## Repository Structure
 
 - `custom_components/smart_pool_pump/logic.py` – pure decision logic (unit tested)
-- `custom_components/smart_pool_pump/controller.py` – HA glue: inputs, writes, verification
+- `custom_components/smart_pool_pump/controller.py` – HA glue: lifecycle (setup/unload, triggers, store, settings) and the evaluation run
+- `custom_components/smart_pool_pump/pool_state.py`, `writer.py`, `verification.py`, `manual.py`, `notifications.py`, `status.py`, `util.py` – the controller's parts: reading the pool, writing, read-back verification and pump check, manual-change detection, decision log and notifications, status attributes
+- `custom_components/smart_pool_pump/tracking.py` – HA-free bookkeeping (own writes, pending verification, retry backoff)
 - `tests/` – pytest unit tests (`python -m pytest tests`)
 - `docs/LOGIC.md` – states, priorities, options, migration
 
