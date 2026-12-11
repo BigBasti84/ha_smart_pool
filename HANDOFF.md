@@ -9,6 +9,7 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 - Released: 2026-12-11
 - Changes and entity changes: `CHANGELOG.md` → `## [1.0.9]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
+- Installed in HA (2026-12-11 18:52): OK – installed_version v1.0.9, one restart (about 18:46, integration loaded 18:47:08), no system log entries from smart_pool_pump. Dashboard notes: no entity changes; `sensor.smart_pool_decision_log`, `sensor.smart_pool_status`, `sensor.smart_pool_actual_runtime`, `binary_sensor.smart_pool_pump_verified_running` (on, 224 W) are available. `switch.smart_pool_test_mode` off, `switch.smart_pool_detailed_log` on. Status `frost` (outdoor 1.9 °C), `select.pool_pumpenmodus` manual, `switch.pool_filtration_2` on. P7: no `schedule_problem` entry from this startup, `schedule_problems` empty, `schedule_matches` true. P2: with the pump running `sensor.smart_pool_actual_runtime` updated once per minute (18:48:04, 18:49:04, 18:50:04, 18:51:04). **Not yet observable:** P5 – the log was empty after this restart because v1.0.8 (running before it) did not store the log; entries are stored from now on (2 entries since 18:47), check after the next HA restart. Startup note: at 18:47:08 the first evaluation logged `state: winter_normal` with outdoor 3.1 °C (≥ frost exit 3.0 °C, value of the source available at that moment) and 11 s later `frost` again with 1.9 °C; no write was logged in between (mode stayed manual, pump on).
 
 ## Code requests
 
