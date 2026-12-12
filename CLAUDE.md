@@ -19,6 +19,25 @@ Distributed through the Home Assistant Marketplace (HACS). Integration code live
 
 Read `HANDOFF.md`. Open items under "Dashboard requests" are things the dashboard needs from the integration (new entity, attribute, service). Include them in the next release where it makes sense.
 
+## Token usage
+
+Working rules for Claude Code runs (keep token use low):
+
+- ha-mcp reads small:
+  - `ha_get_state` with `fields` / `attribute_keys`, not the full state object.
+  - Several states at once: one `ha_eval_template` that prints `entity=state` lines.
+  - `ha_get_history` with `summary=True`, `no_attributes=True` and a small `limit`.
+  - `ha_get_logs` with `source="system"` plus `integration=` / `search=`, not the raw `error_log`.
+  - `ha_set_entity` bulk calls with `include_entity_entry=false`.
+  - `ha_search` with a small `limit`.
+- Dashboards: never read or rewrite a whole dashboard config or dashboard resource.
+  Change dashboards via `python_transform`, resources via `edits`.
+  No dashboard screenshots unless the request asks for a visual check (measure via script/template instead).
+- Tests quiet: `pytest -q`; details only on failure (`-x --tb=short`).
+- Don't print whole files; use `grep` and line ranges.
+- `HANDOFF.md`: read only the open requests and "Last release".
+  Read `HANDOFF-archive.md` only when a request refers to an old entry.
+
 ## Dashboard notes
 
 Every CHANGELOG section has a `### Dashboard notes` subsection. Cowork uses it after an update to check and adjust dashboards. List, with full entity IDs (e.g. `sensor.smart_..._x`):
