@@ -38,7 +38,7 @@ Within summer, **max runtime** wins over everything except frost protection, inc
 | `summer_heating` | summer, PV heating active | mode `heat`, schedule, heating target |
 | `summer_idle` | summer, outside the intervals, **or max runtime reached** | normally as summer_filtration; at max runtime: `manual` + switch off until midnight |
 | `winter_normal` | winter, no frost | mode `auto`, schedule (speed `slow`) |
-| `waiting_unavailable` | Vistapool entities unavailable (not in frost) | nothing until they are back |
+| `waiting_unavailable` | Vistapool entities unavailable (not in frost), or startup grace: frost entry from the fallback sensor alone held back (since 1.0.12) | nothing until they are back / the grace period ends |
 
 Test mode does not change the state; it is the `test_mode` attribute of the status sensor.
 
@@ -58,7 +58,24 @@ outdoor source the level is at least frost; `extreme` is kept.
 fully started (`EVENT_HOMEASSISTANT_STARTED`) or while the Vistapool control entities are not available (the condition
 that gives `waiting_unavailable` outside frost). No exit wait is started in that time; a wait that was already stored is
 kept (while its condition is met) and continues with the first normal evaluation. `reason` then says "no frost exit
-during startup or while the pool is not available → frost level kept". Frost entry is possible at any time.
+during startup or while the pool is not available → frost level kept". Frost entry is possible at any time, except
+from the fallback sensor alone during the startup grace period (below).
+
+**No frost entry from the fallback sensor alone during startup (since 1.0.12).** After an HA start (the integration was
+set up before HA was running) the main sensor and the weather entity can be unavailable for a few seconds while the
+garage sensor already has a value; with the 1.5 °C offset that gave false frost entries (2026-12-13, 4.7 °C outside).
+For `startup_grace_minutes` (3 min, counted from the integration setup) the frost level is therefore **not raised**
+(none → frost, frost → extreme) while the outdoor value comes only from the fallback sensor:
+
+- level none: status `waiting_unavailable`, no writes, `reason` "startup: waiting for primary outdoor source, N s
+  (fallback only: outdoor 1.1 °C (…) → frost held back)".
+- level frost (restored from before the restart): frost is kept as before (1.0.10 rule); a raise to extreme is held
+  back and named in `reason`.
+- As soon as the main sensor or the weather entity has a value, the decision uses it at once.
+- If neither comes back within the grace period, the fallback sensor counts as before (frost entry at the next
+  evaluation).
+- No valid source at all is still frost (safe side), wait or not. An integration reload while HA is running has no
+  grace period. `startup_grace_minutes` = 0 switches the wait off. Outside startup, frost entry stays immediate.
 
 **Frost and manual hold.** If the hold is active during frost and the pump still runs (manual + switch on, or another mode with filtration running), the hold is respected.
 If the manual change would stop the pump, frost protection sets `manual` + switch on. The user's speed is kept. This is logged as `frost_override`.
@@ -229,7 +246,8 @@ User request 2026-12-10: failed writes are retried after some time instead of wa
   schedule, the PV and power sensors. The outdoor temperature sensors are read at every evaluation, so a new outdoor
   value takes effect within **1 minute** of the sensor's own update (Netatmo reports about every 10 min; a source older
   than 120 min is skipped, and with no valid source the integration treats it as frost).
-- **Frost entry** (outdoor < 2 °C; extreme ≤ −10 °C): at the same evaluation mode `manual`, speed `slow` (extreme:
+- **Frost entry** (outdoor < 2 °C; extreme ≤ −10 °C; from the fallback sensor alone not within
+  `startup_grace_minutes` = 3 min after an HA start, see above): at the same evaluation mode `manual`, speed `slow` (extreme:
   `medium`), switch on – no backoff. Pump running check: the pump must draw ≥ 150 W within 60 s; otherwise the state is
   re-applied once, then a high-priority notification and a re-apply on every check (every minute).
 - **Frost exit** (outdoor ≥ frost temp + hysteresis = 3 °C; extreme exit at ≥ −9 °C, met without interruption for
@@ -331,6 +349,7 @@ first), so the log is still there after an HA restart.
 | `winter_day_length_minutes` | 60 | day block length, 0 = no day block |
 | `frost_temp_c` / `extreme_frost_temp_c` / `frost_hysteresis_c` | 2.0 / −10.0 / 1.0 | |
 | `frost_exit_delay_minutes` | 10 | exit condition must hold this long before a frost level is lowered, 0 = at once (since 1.0.10) |
+| `startup_grace_minutes` | 3 | after an HA start, no frost entry from the fallback sensor alone for this long while the main sensor and weather entity give no value, 0 = no wait (since 1.0.12) |
 | `pump_min_power_w` / `pump_verify_seconds` | 150 / 60 | |
 | `manual_hold_minutes` | 120 | |
 | `verify_timeout_minutes` | 15 | unavailability grace and verify time |

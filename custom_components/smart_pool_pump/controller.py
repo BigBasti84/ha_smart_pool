@@ -91,6 +91,7 @@ class SmartPoolController(
         self._rerun = False
         self._soon_unsub: Optional[Callable[[], None]] = None
         self._started = False
+        self._startup_at: Optional[datetime] = None  # 1.0.12: set up during an HA start
 
         # persisted
         self.season: Optional[str] = None
@@ -171,6 +172,8 @@ class SmartPoolController(
         if hass.is_running:
             self._started = True
         else:
+            # 1.0.12: start of the startup grace period for frost entry (fallback sensor only)
+            self._startup_at = dt_util.now()
             self._unsubs.append(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_started))
         self._unsubs.append(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._on_stop))
 

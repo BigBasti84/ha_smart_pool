@@ -512,6 +512,10 @@ class LogicInputs:
     # offset already subtracted from outdoor_temp); only used for the reason text
     outdoor_raw: Optional[float] = None
     outdoor_offset: float = 0.0
+    # 1.0.12: seconds left of the startup grace period while outdoor_temp comes only from
+    # the fallback sensor (main sensor and weather entity not available yet after an HA
+    # start). While set, the frost level is not raised; None = no wait.
+    frost_entry_wait_s: Optional[int] = None
 
 
 @dataclass
@@ -542,6 +546,7 @@ class Decision:
     frost_exit_since: Optional[datetime] = None  # running frost-exit wait, to be stored (1.0.10)
     frost_exit_wait_min: Optional[int] = None  # minutes until the frost level is lowered (1.0.10)
     frost_exit_blocked: bool = False  # exit condition met but startup / pool not available (1.0.10)
+    frost_entry_waiting: bool = False  # startup: frost entry from the fallback sensor alone held back (1.0.12)
 
 
 # ---------------------------------------------------------------------------
@@ -803,6 +808,17 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
         inputs.outdoor_temp, inputs.prev_frost_level, cfg, inputs.now,
         inputs.frost_exit_since, inputs.frost_exit_allowed,
     )
+    # 1.0.12: during the startup grace period the fallback sensor alone never raises the
+    # frost level (entry or extreme); an existing level stays as it is
+    prev_level = inputs.prev_frost_level if inputs.prev_frost_level in _FROST_RANK else FROST_NONE
+    entry_waiting = (
+        inputs.frost_entry_wait_s is not None
+        and inputs.outdoor_temp is not None
+        and _FROST_RANK[level] > _FROST_RANK[prev_level]
+    )
+    held_level = level
+    if entry_waiting:
+        level, exit_since, exit_wait, exit_blocked = prev_level, None, None, False
     minute = inputs.now.hour * 60 + inputs.now.minute
     target = summer_target_runtime(cfg, inputs.water_temp) if summer else int(cfg.winter_runtime)
     plan_notes: List[str] = []
@@ -828,6 +844,7 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
             frost_exit_since=exit_since,
             frost_exit_wait_min=exit_wait,
             frost_exit_blocked=exit_blocked,
+            frost_entry_waiting=entry_waiting,
             target_runtime=target,
             planned_schedule=planned_slots,
             schedule_problems=schedule_problems,
@@ -836,6 +853,13 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
             pool_slots=list(slots),
             **kwargs,
         )
+
+    wait_txt = (f"startup: waiting for primary outdoor source, {inputs.frost_entry_wait_s} s "
+                f"(fallback only: outdoor {temp_txt} → {held_level} held back)") if entry_waiting else ""
+
+    # 0. Startup grace (1.0.12): no frost entry from the fallback sensor alone, no writes
+    if entry_waiting and level == FROST_NONE:
+        return base(status=STATUS_WAITING_UNAVAILABLE, reason=wait_txt)
 
     # 1. Frost protection (both seasons)
     if level != FROST_NONE:
@@ -853,6 +877,8 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
             why = f"outdoor {temp_txt} ≤ {cfg.extreme_frost_temp_c} °C (+{cfg.frost_hysteresis_c} hysteresis)"
         else:
             why = f"outdoor {temp_txt} < {cfg.frost_temp_c} °C (+{cfg.frost_hysteresis_c} hysteresis)"
+        if entry_waiting:
+            why = f"level {level} kept; {wait_txt}"
         if inputs.hold_active:
             running_by_user = (
                 inputs.current_mode == "manual" and inputs.current_switch is True

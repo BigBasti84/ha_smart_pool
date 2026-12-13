@@ -869,3 +869,38 @@ def test_new_options_have_defaults():
     assert C.DEFAULTS[C.CONF_FROST_EXIT_DELAY_MIN] == 10
     assert C.DEFAULTS[C.CONF_OUTDOOR_FALLBACK_OFFSET_C] == 1.5
     assert CFG.frost_exit_delay_min == 10
+
+
+# ---------------------------------------------------------------------------
+# 1.0.12: startup grace period for frost entry from the fallback sensor alone
+# ---------------------------------------------------------------------------
+def test_startup_grace_holds_back_frost_entry_without_writes():
+    d = _winter(1.1, L.FROST_NONE, T0, frost_entry_wait_s=180, outdoor_raw=2.6, outdoor_offset=1.5)
+    assert d.frost_level == L.FROST_NONE and d.frost_entry_waiting is True
+    assert d.status == L.STATUS_WAITING_UNAVAILABLE
+    assert d.reason.startswith("startup: waiting for primary outdoor source, 180 s")
+    assert (d.mode, d.switch, d.speed, d.schedule) == (None, None, None, None)
+
+
+def test_startup_grace_does_not_raise_frost_to_extreme_and_keeps_frost():
+    d = _winter(-12.0, L.FROST, T0, frost_entry_wait_s=60)
+    assert d.frost_level == L.FROST and d.status == L.STATUS_FROST and d.frost_entry_waiting
+    assert d.mode == "manual" and d.switch is True and d.speed == "slow"
+    assert "startup: waiting for primary outdoor source, 60 s" in d.reason
+    # frost from before the restart is kept (no raise, so no wait involved)
+    d = _winter(1.1, L.FROST, T0, frost_entry_wait_s=60)
+    assert d.frost_level == L.FROST and d.status == L.STATUS_FROST and not d.frost_entry_waiting
+
+
+def test_without_grace_wait_frost_entry_stays_immediate():
+    d = _winter(1.1, L.FROST_NONE, T0)
+    assert d.frost_level == L.FROST and d.status == L.STATUS_FROST and not d.frost_entry_waiting
+    # no valid source at all is still frost (safe side), wait or not
+    d = _winter(None, L.FROST_NONE, T0, frost_entry_wait_s=120)
+    assert d.frost_level == L.FROST and not d.frost_entry_waiting
+
+
+def test_startup_grace_option_default():
+    from conftest import const as C
+
+    assert C.DEFAULTS[C.CONF_STARTUP_GRACE_MIN] == 3

@@ -91,6 +91,7 @@
           "extreme_frost_temp_c": "Extreme frost at or below",
           "frost_hysteresis_c": "Frost hysteresis",
           "frost_exit_delay_minutes": "Frost exit delay",
+          "startup_grace_minutes": "Startup grace for frost entry",
           "pump_min_power_w": "Min. power when running",
           "pump_verify_seconds": "Time to reach the min. power"
         },
@@ -102,7 +103,8 @@
           "winter_day_length_minutes": "Part of the winter runtime that runs as the day block (default 60 min, 0 = no day block).",
           "frost_temp_c": "manual + slow + on, continuously.",
           "extreme_frost_temp_c": "manual + medium + on.",
-          "frost_exit_delay_minutes": "A frost level is lowered only after the exit condition (outdoor ≥ threshold + hysteresis) was met without interruption for this time. Frost entry is immediate. 0 = no delay."
+          "frost_exit_delay_minutes": "A frost level is lowered only after the exit condition (outdoor ≥ threshold + hysteresis) was met without interruption for this time. Frost entry is immediate. 0 = no delay.",
+          "startup_grace_minutes": "After an HA start, frost is not entered on the fallback 2 sensor alone while the main sensor and the weather entity are still unavailable: wait this long for one of them, then the fallback sensor counts as before. An existing frost level is kept. 0 = no wait."
         }
       },
       "timing": {
@@ -221,6 +223,7 @@
           "extreme_frost_temp_c": "Extreme frost at or below",
           "frost_hysteresis_c": "Frost hysteresis",
           "frost_exit_delay_minutes": "Frost exit delay",
+          "startup_grace_minutes": "Startup grace for frost entry",
           "pump_min_power_w": "Min. power when running",
           "pump_verify_seconds": "Time to reach the min. power"
         },
@@ -232,7 +235,8 @@
           "winter_day_length_minutes": "Part of the winter runtime that runs as the day block (default 60 min, 0 = no day block).",
           "frost_temp_c": "manual + slow + on, continuously.",
           "extreme_frost_temp_c": "manual + medium + on.",
-          "frost_exit_delay_minutes": "A frost level is lowered only after the exit condition (outdoor ≥ threshold + hysteresis) was met without interruption for this time. Frost entry is immediate. 0 = no delay."
+          "frost_exit_delay_minutes": "A frost level is lowered only after the exit condition (outdoor ≥ threshold + hysteresis) was met without interruption for this time. Frost entry is immediate. 0 = no delay.",
+          "startup_grace_minutes": "After an HA start, frost is not entered on the fallback 2 sensor alone while the main sensor and the weather entity are still unavailable: wait this long for one of them, then the fallback sensor counts as before. An existing frost level is kept. 0 = no wait."
         }
       },
       "timing": {

@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.12] - 2026-12-13 – No frost entry from the fallback outdoor sensor alone during startup
+
+Seen live 2026-12-13: two HA restarts gave false frost entries. At 13:42:53 the Netatmo sensor and `weather.forecast_home` were unavailable for about 2 s while `sensor.thermometer_garage_temperatur` already read 2.60 °C; with the 1.5 °C offset that is 1.1 °C < 2.0 °C → `frost` and `select.pool_pumpenmodus` → manual, although Netatmo reported 4.7 °C two seconds later (then the 10-min exit wait). 1.0.10 only blocked the frost *exit* during startup, not the entry.
+
+### Fixed
+- **Startup grace period for frost entry.** After an HA start (integration set up before HA was running), the frost level is not raised (none → frost, frost → extreme) while the outdoor value comes only from the fallback sensor, for up to `startup_grace_minutes` (new option, step "Winter and frost protection", default 3 min, counted from the integration setup; 0 = no wait). Status meanwhile `waiting_unavailable`, no writes, `reason` "startup: waiting for primary outdoor source, N s (…)". As soon as the main sensor or the weather entity has a value, the decision uses it. If neither comes back within the grace period, the fallback sensor counts as before.
+- Unchanged: frost entry outside startup stays immediate (fallback included); a frost level from before the restart stays (1.0.10 rule); no valid outdoor source at all is still frost; an integration reload while HA is running has no grace period.
+
+### Added
+- Tests for the 13:42 sequence (no frost entry, no write, back to `winter_normal`), fallback-only for the whole grace period (frost after 3 min), restored frost kept, grace 0 and reload (189 tests). `docs/LOGIC.md` updated.
+
+### Dashboard notes
+- No new, renamed or removed entities.
+- New option `startup_grace_minutes` (default 3).
+- `sensor.smart_pool_status` can now be `waiting_unavailable` for up to 3 min after an HA start when only the fallback outdoor sensor has a value and it would mean frost (reason starts with "startup: waiting for primary outdoor source"). A "Frostschutz" card no longer shows during that wait.
+
 ## [1.0.11] - 2026-12-11 – Controller tests, controller.py split into modules (structure only)
 
 Structure change only (P6). Decisions, writes, timings, log entries and texts, notifications, entity IDs, states, attributes, services, options and the store format are unchanged (no store migration).

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Optional
@@ -36,6 +37,7 @@ from .const import (
     CONF_REFILL_2_START,
     CONF_SCHEDULE_THRESHOLD_MIN,
     CONF_SOLAR_EXCESS_SENSOR,
+    CONF_STARTUP_GRACE_MIN,
     CONF_SUMMER_MAX_RUNTIME_MIN,
     CONF_SUMMER_MIN_RUNTIME_MIN,
     CONF_VERIFY_TIMEOUT_MIN,
@@ -222,4 +224,22 @@ class PoolStateMixin:
             frost_exit_allowed=self._started and r.pool_available,
             outdoor_raw=r.outdoor_raw,
             outdoor_offset=r.outdoor_offset,
+            frost_entry_wait_s=self._frost_entry_wait_s(now, r),
         )
+
+    def _frost_entry_wait_s(self, now: datetime, r: PoolReadings) -> Optional[int]:
+        """1.0.12: seconds left of the startup grace period, or None (no wait).
+
+        Only after an HA start (the controller was set up before HA was running) and only
+        while the outdoor value comes from the fallback sensor, i.e. the main sensor and
+        the weather entity give no value yet.
+        """
+        if self._startup_at is None or r.outdoor is None or r.outdoor_raw is None:
+            return None
+        grace_min = to_float(self.cfg.get(CONF_STARTUP_GRACE_MIN))
+        if grace_min is None:
+            grace_min = float(DEFAULTS[CONF_STARTUP_GRACE_MIN])
+        left = grace_min * 60.0 - (now - self._startup_at).total_seconds()
+        if left <= 0:
+            return None
+        return max(1, int(math.ceil(left)))

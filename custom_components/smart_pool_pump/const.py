@@ -61,6 +61,7 @@ CONF_FROST_TEMP_C = "frost_temp_c"
 CONF_EXTREME_FROST_TEMP_C = "extreme_frost_temp_c"
 CONF_FROST_HYSTERESIS_C = "frost_hysteresis_c"
 CONF_FROST_EXIT_DELAY_MIN = "frost_exit_delay_minutes"  # 1.0.10
+CONF_STARTUP_GRACE_MIN = "startup_grace_minutes"  # 1.0.12
 CONF_PUMP_MIN_POWER_W = "pump_min_power_w"
 CONF_PUMP_VERIFY_S = "pump_verify_seconds"
 
@@ -120,6 +121,7 @@ DEFAULTS: dict[str, object] = {
     CONF_EXTREME_FROST_TEMP_C: -10.0,
     CONF_FROST_HYSTERESIS_C: 1.0,
     CONF_FROST_EXIT_DELAY_MIN: 10,
+    CONF_STARTUP_GRACE_MIN: 3,
     CONF_PUMP_MIN_POWER_W: 150,
     CONF_PUMP_VERIFY_S: 60,
     CONF_HOLD_DURATION_MIN: 120,

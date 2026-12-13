@@ -91,6 +91,7 @@
           "extreme_frost_temp_c": "Starker Frost ab",
           "frost_hysteresis_c": "Frost-Hysterese",
           "frost_exit_delay_minutes": "Verzögerung Frostende",
+          "startup_grace_minutes": "Startwartezeit Frostbeginn",
           "pump_min_power_w": "Min. Leistung bei Lauf",
           "pump_verify_seconds": "Zeit bis zur min. Leistung"
         },
@@ -102,7 +103,8 @@
           "winter_day_length_minutes": "Anteil der Winterlaufzeit, der als Tagesblock läuft (Standard 60 min, 0 = kein Tagesblock).",
           "frost_temp_c": "manual + slow + an, dauerhaft.",
           "extreme_frost_temp_c": "manual + medium + an.",
-          "frost_exit_delay_minutes": "Eine Froststufe wird erst gesenkt, wenn die Ausstiegsbedingung (außen ≥ Schwelle + Hysterese) so lange ununterbrochen erfüllt war. Frostbeginn gilt sofort. 0 = keine Verzögerung."
+          "frost_exit_delay_minutes": "Eine Froststufe wird erst gesenkt, wenn die Ausstiegsbedingung (außen ≥ Schwelle + Hysterese) so lange ununterbrochen erfüllt war. Frostbeginn gilt sofort. 0 = keine Verzögerung.",
+          "startup_grace_minutes": "Nach einem HA-Start wird Frost nicht allein wegen des Ersatzsensors 2 begonnen, solange Hauptsensor und Wetter-Entität noch nicht verfügbar sind: so lange wird auf eine dieser Quellen gewartet, danach gilt der Ersatzsensor wie bisher. Eine bestehende Froststufe bleibt. 0 = keine Wartezeit."
         }
       },
       "timing": {
@@ -221,6 +223,7 @@
           "extreme_frost_temp_c": "Starker Frost ab",
           "frost_hysteresis_c": "Frost-Hysterese",
           "frost_exit_delay_minutes": "Verzögerung Frostende",
+          "startup_grace_minutes": "Startwartezeit Frostbeginn",
           "pump_min_power_w": "Min. Leistung bei Lauf",
           "pump_verify_seconds": "Zeit bis zur min. Leistung"
         },
@@ -232,7 +235,8 @@
           "winter_day_length_minutes": "Anteil der Winterlaufzeit, der als Tagesblock läuft (Standard 60 min, 0 = kein Tagesblock).",
           "frost_temp_c": "manual + slow + an, dauerhaft.",
           "extreme_frost_temp_c": "manual + medium + an.",
-          "frost_exit_delay_minutes": "Eine Froststufe wird erst gesenkt, wenn die Ausstiegsbedingung (außen ≥ Schwelle + Hysterese) so lange ununterbrochen erfüllt war. Frostbeginn gilt sofort. 0 = keine Verzögerung."
+          "frost_exit_delay_minutes": "Eine Froststufe wird erst gesenkt, wenn die Ausstiegsbedingung (außen ≥ Schwelle + Hysterese) so lange ununterbrochen erfüllt war. Frostbeginn gilt sofort. 0 = keine Verzögerung.",
+          "startup_grace_minutes": "Nach einem HA-Start wird Frost nicht allein wegen des Ersatzsensors 2 begonnen, solange Hauptsensor und Wetter-Entität noch nicht verfügbar sind: so lange wird auf eine dieser Quellen gewartet, danach gilt der Ersatzsensor wie bisher. Eine bestehende Froststufe bleibt. 0 = keine Wartezeit."
         }
       },
       "timing": {

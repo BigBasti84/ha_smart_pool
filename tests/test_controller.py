@@ -1416,3 +1416,81 @@ def test_outdoor_source_chain_weather_entity_and_stale_sensor():
         assert ctrl.status_attrs["outdoor_skipped"] == [f"{OUTDOOR}: stale (121 min)"]
 
     run(scenario)
+
+
+# ---------------------------------------------------------------------------
+# 1.0.12: startup grace period for frost entry from the fallback sensor alone
+# ---------------------------------------------------------------------------
+def _fallback_only(hass, garage):
+    hass.states.set(OUTDOOR, "unavailable")
+    hass.states.set(WEATHER, "unavailable")
+    hass.states.set(GARAGE, garage)
+
+
+def _fire_started(hass):
+    started = [action for name, action in hass.bus.listeners if name == "homeassistant_started"][0]
+    started(Event({}))
+
+
+def test_startup_fallback_only_then_primary_source_no_frost_entry():
+    """Live sequence 2026-12-13 13:42:53: garage 2.60 − 1.5 = 1.1 °C, Netatmo 4.7 °C 2 s later."""
+    async def scenario():
+        hass, ctrl = await make(running=False, store={"frost_level": "none"})
+        _fallback_only(hass, "2.60")
+        await evaluate(hass, ctrl)
+        assert ctrl.frost_level == L.FROST_NONE and ctrl.status == L.STATUS_WAITING_UNAVAILABLE
+        assert ctrl.decision.reason.startswith("startup: waiting for primary outdoor source, 180 s")
+        assert hass.services.writes() == []
+
+        set_outdoor(hass, "4.7")
+        await evaluate(hass, ctrl, seconds=2)
+        assert ctrl.frost_level == L.FROST_NONE and ctrl.status == L.STATUS_WINTER_NORMAL
+        _fire_started(hass)
+        await hass.drain()
+        assert ctrl.status == L.STATUS_WINTER_NORMAL and hass.services.writes() == []
+        assert "frost" not in [e["value"] for e in entries(ctrl, "state")]
+
+    run(scenario)
+
+
+def test_startup_fallback_only_for_the_whole_grace_period_enters_frost():
+    async def scenario():
+        hass, ctrl = await make(running=False)
+        _fallback_only(hass, "2.60")
+        await evaluate(hass, ctrl)
+        _fire_started(hass)
+        await hass.drain()
+        assert ctrl.status == L.STATUS_WAITING_UNAVAILABLE and hass.services.writes() == []
+        await evaluate(hass, ctrl, minutes=2)
+        assert ctrl.frost_level == L.FROST_NONE and "60 s" in ctrl.decision.reason
+        assert hass.services.writes() == []
+        await evaluate(hass, ctrl, minutes=1)
+        assert ctrl.frost_level == L.FROST and ctrl.status == L.STATUS_FROST
+        assert (MODE, "manual") in hass.services.writes() and (SWITCH, "on") in hass.services.writes()
+
+    run(scenario)
+
+
+def test_startup_frost_before_restart_is_kept_with_fallback_only():
+    async def scenario():
+        hass, ctrl = await make(running=False, store={"frost_level": "frost"})
+        _fallback_only(hass, "2.60")
+        await evaluate(hass, ctrl)
+        assert ctrl.frost_level == L.FROST and ctrl.status == L.STATUS_FROST
+        assert ctrl.decision.frost_entry_waiting is False
+
+    run(scenario)
+
+
+def test_startup_grace_zero_and_reload_while_running_enter_frost_at_once():
+    async def scenario():
+        hass, ctrl = await make(running=False, cfg={K.CONF_STARTUP_GRACE_MIN: 0})
+        _fallback_only(hass, "2.60")
+        await evaluate(hass, ctrl)
+        assert ctrl.frost_level == L.FROST
+        hass, ctrl = await make(running=True)  # integration reload: no HA start, no grace
+        _fallback_only(hass, "2.60")
+        await evaluate(hass, ctrl)
+        assert ctrl.frost_level == L.FROST
+
+    run(scenario)
