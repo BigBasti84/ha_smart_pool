@@ -9,6 +9,7 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 - Released: 2026-12-13
 - Changes and entity changes: `CHANGELOG.md` → `## [1.0.12]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
+- Installed in HA (2026-12-13 14:02): OK – installed_version v1.0.12, one restart (14:00:3x, HA back, recorder run 14:01:04). Release and Validate workflows green (189 tests; Release run https://github.com/BigBasti84/ha_smart_pool/actions/runs/49112447685). No system log entries from smart_pool_pump. Dashboard notes: no new/renamed entities; `sensor.smart_pool_status` available. After the restart: `waiting_unavailable` 14:01:16 → `winter_normal` 14:01:22 (Netatmo 4.9 °C, `frost_level` none), **no frost entry and no write** after this restart (before 14:00: same state, Netatmo 4.8 °C, garage 2.7 °C). `select.pool_pumpenmodus` auto, `switch.pool_filtration_2` off, `switch.smart_pool_test_mode` off, `switch.smart_pool_detailed_log` on, season winter. New option `startup_grace_minutes` uses the default 3 (not set in the entry). Not observed live: the grace wait itself (the Netatmo sensor was already available at the first evaluation).
 
 ## Code requests
 
