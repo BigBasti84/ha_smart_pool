@@ -5,11 +5,10 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 ## Last release
 
 - Integration: Smart Pool Pump (`smart_pool_pump`)
-- Version: v1.0.12
-- Released: 2026-12-13
-- Changes and entity changes: `CHANGELOG.md` → `## [1.0.12]` → "Dashboard notes"
+- Version: v1.1.0
+- Released: 2026-12-18
+- Changes and entity changes: `CHANGELOG.md` → `## [1.1.0]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
-- Installed in HA (2026-12-13 14:02): OK – installed_version v1.0.12, one restart (14:00:3x, HA back, recorder run 14:01:04). Release and Validate workflows green (189 tests; Release run https://github.com/BigBasti84/ha_smart_pool/actions/runs/49112447685). No system log entries from smart_pool_pump. Dashboard notes: no new/renamed entities; `sensor.smart_pool_status` available. After the restart: `waiting_unavailable` 14:01:16 → `winter_normal` 14:01:22 (Netatmo 4.9 °C, `frost_level` none), **no frost entry and no write** after this restart (before 14:00: same state, Netatmo 4.8 °C, garage 2.7 °C). `select.pool_pumpenmodus` auto, `switch.pool_filtration_2` off, `switch.smart_pool_test_mode` off, `switch.smart_pool_detailed_log` on, season winter. New option `startup_grace_minutes` uses the default 3 (not set in the entry). Not observed live: the grace wait itself (the Netatmo sensor was already available at the first evaluation).
 
 ## Code requests
 
@@ -46,6 +45,22 @@ _No open requests._
 ## Done
 
 Older entries: `HANDOFF-archive.md`.
+
+21. **2026-12-18: Price-optimised schedule (Tibber + PV forecast)** – release v1.1.0 — Done in v1.1.0. Released 2026-12-18: pure planner `price_plan.py` (exact optimum on 15-min slots), `pricing.py` (Tibber prices, Forecast.Solar, stored plans, background task), new options step "Price optimization", 219 tests (30 new); `docs/LOGIC.md` updated. Details decided here: prices missing until 00:25 → fixed schedule for the day; a day without a plan made in advance (installation day, season change) uses the fixed schedule; `saving_ct_estimate` uses the last measured running pump power. Install result under "Last release".
+   - What: New switch `switch.smart_pool_price_optimization` (default on, restored). When on and the pool is not in frost protection or manual hold, the daily schedule (summer and winter) is planned by price instead of the fixed block times:
+     - Prices: `tibber.get_prices` (15-min prices, response data) for the plan day. Plan day D is computed as soon as D's prices exist (usually ~13:00 on D-1) and written once shortly after midnight (00:05; first block not before 00:30). This is the day's one allowed structure rewrite. No prices → the existing fixed plan for that season (logged, the status `reason` names it).
+     - PV: Forecast.Solar hourly forecast (energy platform of the configured forecast_solar entry). Slots whose forecast power ≥ option `pv_free_power_w` (default 1000 W) count as 0 ct/kWh.
+     - Runtime unchanged: summer target_runtime (incl. min/max), winter runtime. Pool rules unchanged: max 3 intervals, none across midnight, 1-min fillers.
+     - Shape: 2–3 blocks, each ≥ option `price_min_block_minutes` (45). Gap ≤ option `price_max_gap_hours` (10 h): in winter between all blocks incl. around midnight; in summer only between blocks inside the day window (the night pause does not count). Within that, choose the cheapest 15-min slots.
+     - Summer: all blocks lie inside a day window, options `summer_window_start` (08:00) and `summer_window_end` (20:00); no runtime is moved into the night (the pool is used during the day). Refill windows stay fixed blocks (window 2 always); the remaining runtime goes to the cheapest slots / PV slots inside the window (blocks may extend a refill window or use a free interval). If the target runtime does not fit the window, the window is filled completely and the reason names the shortfall.
+     - Winter: whole day allowed.
+     - Unchanged: frost protection (priority 1), manual hold, PV heating (mode heat), max runtime, interval speeds per season.
+     - Status attributes: `active_schedule`/`planned_schedule` keep the "HH:MM-HH:MM" format (sensor.display_alarmstufe parses it). New attribute `price_plan`: {day, source: tibber|tibber+pv|fallback, avg_price_ct, fixed_avg_price_ct, saving_ct_estimate, pv_slots, blocks}. The `reason` names the price plan or the fallback.
+     - Decision log entry when a price plan is computed and when it is written.
+   - Why: Outside frost protection the exact run times do not matter. Running in the cheapest Tibber hours and in PV surplus lowers cost without changing the runtime, while 2–3 blocks keep filtration and salt electrolysis (`sensor.pool_elektrolyse`) spread over the day.
+   - Done when: tests cover summer with refill windows and the 08:00–20:00 window (never a summer block outside it; target runtime longer than the window), winter, PV slots, missing prices (fallback), midnight split and the 45-min/10-h rules. In HA, with the switch on, `price_plan` shows the next day's blocks after ~13:00 and the pool holds that schedule after midnight. With the switch off, or in frost, the existing behaviour is unchanged.
+   - Dashboard: smart-pool / Pool / tile `switch.smart_pool_price_optimization` next to the season select + markdown line "Preisplan: <blocks> · Ø x ct (fest y ct)" from `sensor.smart_pool_status` attribute `price_plan`; zuhause-app / Pool / same switch tile + line. (Wall display pool tab: done by chat 5 after the release.)
+     Dashboard: pending
 
 20. **2026-12-13: No frost entry from the fallback outdoor sensor alone during startup – release v1.0.12** — Done in v1.0.12. Released 2026-12-13: new option `startup_grace_minutes` (default 3, winter step); after an HA start (controller set up before HA was running, `_startup_at`) `pool_state._frost_entry_wait_s` gives the seconds left while the outdoor value comes only from the fallback sensor; `logic.decide` then does not raise the frost level (none → frost, frost → extreme), status `waiting_unavailable`, no writes, `reason` "startup: waiting for primary outdoor source, N s (…)". Primary source back → decided on it; grace over → fallback as before. Restored frost kept; no source at all still frost; integration reload while HA runs has no grace. 189 tests (8 new incl. the 13:42 sequence); `docs/LOGIC.md` updated. Install result under "Last release".
    - What: During HA startup (before `EVENT_HOMEASSISTANT_STARTED`, or while the primary outdoor sources `sensor.weather_station_netatmo_outdoor_temperatur` and `weather.forecast_home` are still unavailable after a start), do not enter frost based only on the fallback sensor (`sensor.thermometer_garage_temperatur` with offset). Wait up to a startup grace period (new option, default 3 min, winter/sources step) for a primary source; if one becomes available, decide on it; if none comes back within the grace period, use the fallback as today. Outside startup, frost entry stays immediate (fallback included). An existing frost level from before the restart stays as it is (v1.0.10 rule unchanged).

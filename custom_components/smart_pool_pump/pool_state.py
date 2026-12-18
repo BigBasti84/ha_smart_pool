@@ -31,6 +31,8 @@ from .const import (
     CONF_PUMP_RUNNING_SENSOR,
     CONF_PUMP_SPEED_SELECT,
     CONF_PUMP_SWITCH,
+    CONF_PRICE_MAX_GAP_H,
+    CONF_PRICE_MIN_BLOCK_MIN,
     CONF_REFILL_1_END,
     CONF_REFILL_1_START,
     CONF_REFILL_2_END,
@@ -40,6 +42,8 @@ from .const import (
     CONF_STARTUP_GRACE_MIN,
     CONF_SUMMER_MAX_RUNTIME_MIN,
     CONF_SUMMER_MIN_RUNTIME_MIN,
+    CONF_SUMMER_WINDOW_END,
+    CONF_SUMMER_WINDOW_START,
     CONF_VERIFY_TIMEOUT_MIN,
     CONF_WINTER_DAY_LENGTH_MIN,
     CONF_WINTER_DAY_START,
@@ -102,6 +106,9 @@ class PoolStateMixin:
             extreme_frost_temp_c=float(c[CONF_EXTREME_FROST_TEMP_C]),
             frost_hysteresis_c=float(c[CONF_FROST_HYSTERESIS_C]),
             frost_exit_delay_min=max(0.0, float(c[CONF_FROST_EXIT_DELAY_MIN])),
+            summer_window=(tm(CONF_SUMMER_WINDOW_START), tm(CONF_SUMMER_WINDOW_END)),
+            price_min_block=int(c[CONF_PRICE_MIN_BLOCK_MIN]),
+            price_max_gap=int(float(c[CONF_PRICE_MAX_GAP_H]) * 60),
         )
 
     def _e(self, key: str) -> str:
@@ -225,6 +232,7 @@ class PoolStateMixin:
             outdoor_raw=r.outdoor_raw,
             outdoor_offset=r.outdoor_offset,
             frost_entry_wait_s=self._frost_entry_wait_s(now, r),
+            **self._price_inputs(now),
         )
 
     def _frost_entry_wait_s(self, now: datetime, r: PoolReadings) -> Optional[int]:

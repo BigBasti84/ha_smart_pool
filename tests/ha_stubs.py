@@ -91,6 +91,7 @@ class FakeServices:
         self.fail = set()
         self.fail_services = set()
         self.on_write = None
+        self.responses = {}  # (domain, service) -> response data
 
     def has_service(self, domain, service) -> bool:
         return (domain, service) in self.registered
@@ -102,7 +103,7 @@ class FakeServices:
     def by_domain(self, domain, service=None):
         return [c for c in self.calls if c["domain"] == domain and (service is None or c["service"] == service)]
 
-    async def async_call(self, domain, service, data, blocking=False, context=None) -> None:
+    async def async_call(self, domain, service, data, blocking=False, context=None, return_response=False):
         entity_id = data.get("entity_id") if domain in ("time", "select", "number", "switch") else None
         value = None
         if entity_id:
@@ -116,6 +117,8 @@ class FakeServices:
                            "context": context, "entity_id": entity_id, "value": value, "at": clock.now})
         if (domain, service) in self.fail_services:
             raise RuntimeError(f"{domain}.{service} failed")
+        if return_response:
+            return self.responses.get((domain, service))
         if not entity_id:
             return
         if entity_id in self.fail:
@@ -136,11 +139,21 @@ class FakeBus:
         return lambda: self.listeners.remove(entry) if entry in self.listeners else None
 
 
+class FakeConfigEntries:
+    def __init__(self) -> None:
+        self.entries = {}  # domain -> entries
+
+    def async_entries(self, domain):
+        return self.entries.get(domain, [])
+
+
 class FakeHass:
     def __init__(self) -> None:
         self.states = FakeStates()
         self.services = FakeServices(self)
         self.bus = FakeBus()
+        self.config_entries = FakeConfigEntries()
+        self.solar_forecast = {}  # wh_hours of the forecast_solar energy platform
         self.is_running = True
         self.timers = []  # async_call_later
         self.tracked = []  # async_track_state_change_event: (entity_ids, action)
@@ -156,6 +169,9 @@ class FakeHass:
         task = asyncio.ensure_future(coro)
         self.tasks.append(task)
         return task
+
+    async def async_add_executor_job(self, func, *args):
+        return func(*args)
 
     async def drain(self) -> None:
         """Wait for every task the controller started (evaluations, logbook calls)."""
@@ -253,6 +269,22 @@ def _start_of_local_day(value=None):
     return _dt.datetime(value.year, value.month, value.day, tzinfo=UTC)
 
 
+class _SolarEnergyPlatform:
+    @staticmethod
+    async def async_get_solar_forecast(hass, _entry_id):
+        return {"wh_hours": hass.solar_forecast}
+
+
+class _Integration:
+    async def async_get_platform(self, name):
+        assert name == "energy"
+        return _SolarEnergyPlatform
+
+
+async def _async_get_integration(_hass, _domain):
+    return _Integration()
+
+
 def _module(name: str, **attrs) -> types.ModuleType:
     mod = types.ModuleType(name)
     mod.__dict__.update(attrs)
@@ -284,4 +316,5 @@ def install() -> None:
             async_track_time_change=async_track_time_change,
             async_track_time_interval=async_track_time_interval)
     _module("homeassistant.helpers.storage", Store=Store)
+    _module("homeassistant.loader", async_get_integration=_async_get_integration)
     _module("homeassistant.util", dt=dt_mod)

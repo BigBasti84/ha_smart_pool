@@ -474,6 +474,10 @@ class LogicConfig:
     frost_hysteresis_c: float = 1.0
     # 1.0.10: a frost level is lowered only after the exit condition held this long (0 = at once)
     frost_exit_delay_min: float = 10.0
+    # 1.1.0: price plan rules (price_plan.py); the window applies to price plans in summer only
+    summer_window: Interval = (8 * 60, 20 * 60)
+    price_min_block: int = 45
+    price_max_gap: int = 600
 
 
 @dataclass
@@ -516,6 +520,9 @@ class LogicInputs:
     # the fallback sensor (main sensor and weather entity not available yet after an HA
     # start). While set, the frost level is not raised; None = no wait.
     frost_entry_wait_s: Optional[int] = None
+    # 1.1.0: price plan in effect (3 intervals) instead of the fixed schedule, None = fixed
+    price_plan: Optional[Sequence[Interval]] = None
+    price_note: str = ""  # names the price plan or the fallback in the reason
 
 
 @dataclass
@@ -779,7 +786,14 @@ def schedule_rewrite_reason(
             return (f"refill window {fmt_time(win[0])[:5]}–{fmt_time(win[1])[:5]} not in the schedule",
                     False, problems, False)
     today = inputs.now.date().isoformat()
-    if plan_structure(active) != plan_structure(desired) and inputs.last_structure_rewrite_day != today:
+    if inputs.price_plan is not None:
+        # 1.1.0: a price plan is a new schedule every day; end times count as well
+        def used(ivs: Sequence[Optional[Interval]]) -> List[Interval]:
+            return sorted(tuple(iv) for iv in normalize_active(ivs) if iv is not None and length(iv))
+
+        if used(active) != used(desired) and inputs.last_structure_rewrite_day != today:
+            return "price plan differs from the pool schedule", False, problems, True
+    elif plan_structure(active) != plan_structure(desired) and inputs.last_structure_rewrite_day != today:
         return "plan structure differs from the pool schedule (used intervals or start times)", False, problems, True
     diff = total_minutes(desired) - total_minutes(active)
     if abs(diff) > cfg.schedule_threshold and inputs.last_threshold_rewrite_day != today:
@@ -822,7 +836,14 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
     minute = inputs.now.hour * 60 + inputs.now.minute
     target = summer_target_runtime(cfg, inputs.water_temp) if summer else int(cfg.winter_runtime)
     plan_notes: List[str] = []
-    planned = build_summer_schedule(cfg, target, plan_notes) if summer else build_winter_schedule(cfg, plan_notes)
+    if inputs.price_plan is not None:
+        planned = list(inputs.price_plan)
+    elif summer:
+        planned = build_summer_schedule(cfg, target, plan_notes)
+    else:
+        planned = build_winter_schedule(cfg, plan_notes)
+    if inputs.price_note:
+        plan_notes.append(inputs.price_note)
     plan_txt = f" ({'; '.join(plan_notes)})" if plan_notes else ""
     schedule_problems = validate_schedule(list(inputs.active_schedule)) if inputs.schedule_readable else []
     planned_speed = "medium" if summer else "slow"
@@ -948,7 +969,9 @@ def decide(inputs: LogicInputs, cfg: LogicConfig) -> Decision:  # noqa: C901
     reason, by_threshold, _, by_structure = schedule_rewrite_reason(inputs, cfg, planned, "slow")
     d = base(
         status=unavailable_status or STATUS_WINTER_NORMAL,
-        reason=f"winter: outdoor {temp_txt}, {target} min in 2 night blocks + day block (no refill windows in winter){plan_txt}",
+        reason=f"winter: outdoor {temp_txt}, {target} min "
+               + ("by price" if inputs.price_plan is not None else "in 2 night blocks + day block")
+               + f" (no refill windows in winter){plan_txt}",
         mode="auto",
     )
     if reason:

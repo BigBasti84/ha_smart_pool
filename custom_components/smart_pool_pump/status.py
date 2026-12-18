@@ -63,6 +63,7 @@ class StatusMixin:
             "pool_available": pool_available,
             "pending_verifications": [p.label for p in self._pending if p.verified_at is None],
             "retry": self.backoff.status(now),
+            "price_plan": self._price_plan_attr(d, now),
         }
 
     def backwash_attrs(self) -> tuple[Optional[str], dict[str, Any]]:

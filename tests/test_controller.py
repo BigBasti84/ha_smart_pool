@@ -68,8 +68,12 @@ def set_outdoor(hass, value):
     hass.states.set(OUTDOOR, value)
 
 
-async def make(*, test_mode=False, running=True, store=None, cfg=None, season="winter", detailed_log=False):
-    """Controller in winter with the pool in sync with the plan (no write needed)."""
+async def make(*, test_mode=False, running=True, store=None, cfg=None, season="winter", detailed_log=False,
+               price=False):
+    """Controller in winter with the pool in sync with the plan (no write needed).
+
+    Price optimization (1.1.0) is off here, so these tests pin the behaviour with the switch off.
+    """
     hass = FakeHass()
     hass.is_running = running
     hass.states.set(MODE, "auto")
@@ -85,6 +89,7 @@ async def make(*, test_mode=False, running=True, store=None, cfg=None, season="w
     hass.states.set(GARAGE, "6.5")
     hass.states.set(PV, "off")
     hass.stores[STORE_KEY] = {"season": season, "test_mode": test_mode, "detailed_log": detailed_log,
+                              "price_optimization": price,
                               **(store or {})}
     ctrl = C.SmartPoolController(hass, FakeEntry(data=cfg or {}))
     await ctrl.async_setup()
@@ -150,7 +155,8 @@ def test_store_format_is_unchanged():
             "season", "heating_enabled", "test_mode", "detailed_log", "runtime_date", "runtime_today",
             "water_temp", "water_temp_at", "last_backwash_date", "hold_until", "heat_active",
             "heat_changed_at", "frost_level", "frost_exit_since", "last_threshold_rewrite_day",
-            "last_structure_rewrite_day", "retry_backoff", "unavailability_events", "log",
+            "last_structure_rewrite_day", "retry_backoff", "unavailability_events",
+            "price_optimization", "price_plans", "price_fallback_day", "log",
         ]
         assert C.STORE_VERSION == 1
         assert ctrl._store.key == STORE_KEY
@@ -292,6 +298,7 @@ def test_evaluation_in_sync_writes_nothing_and_publishes():
             "pool_available": True,
             "pending_verifications": [],
             "retry": {},
+            "price_plan": None,
         }
         # a second run without a change: no new log entry, one more publish
         await evaluate(hass, ctrl, minutes=1)

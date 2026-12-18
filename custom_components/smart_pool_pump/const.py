@@ -65,6 +65,13 @@ CONF_STARTUP_GRACE_MIN = "startup_grace_minutes"  # 1.0.12
 CONF_PUMP_MIN_POWER_W = "pump_min_power_w"
 CONF_PUMP_VERIFY_S = "pump_verify_seconds"
 
+# Price optimization (1.1.0)
+CONF_SUMMER_WINDOW_START = "summer_window_start"
+CONF_SUMMER_WINDOW_END = "summer_window_end"
+CONF_PRICE_MIN_BLOCK_MIN = "price_min_block_minutes"
+CONF_PRICE_MAX_GAP_H = "price_max_gap_hours"
+CONF_PV_FREE_POWER_W = "pv_free_power_w"
+
 # Timing / behaviour
 CONF_HOLD_DURATION_MIN = "manual_hold_minutes"
 CONF_VERIFY_TIMEOUT_MIN = "verify_timeout_minutes"
@@ -124,6 +131,11 @@ DEFAULTS: dict[str, object] = {
     CONF_STARTUP_GRACE_MIN: 3,
     CONF_PUMP_MIN_POWER_W: 150,
     CONF_PUMP_VERIFY_S: 60,
+    CONF_SUMMER_WINDOW_START: "08:00",
+    CONF_SUMMER_WINDOW_END: "20:00",
+    CONF_PRICE_MIN_BLOCK_MIN: 45,
+    CONF_PRICE_MAX_GAP_H: 10,
+    CONF_PV_FREE_POWER_W: 1000,
     CONF_HOLD_DURATION_MIN: 120,
     CONF_VERIFY_TIMEOUT_MIN: 15,
     CONF_REAPPLY_AFTER_S: 120,
@@ -172,6 +184,8 @@ UID_PUMP_VERIFIED = "smart_pool_pump_verified_running"
 UID_CANCEL_HOLD = "smart_pool_cancel_manual_hold"
 UID_TEST_MODE = "smart_pool_test_mode_switch"
 UID_DETAILED_LOG = "smart_pool_detailed_log"
+# New in 1.1.0
+UID_PRICE_OPTIMIZATION = "smart_pool_price_optimization"
 
 # (platform, unique_id) of every entity this version creates. Registry entries of
 # this config entry that are not listed here are removed at setup (old v0.x entities).
@@ -190,6 +204,7 @@ CURRENT_ENTITIES = {
     ("button", UID_CANCEL_HOLD),
     ("switch", UID_TEST_MODE),
     ("switch", UID_DETAILED_LOG),
+    ("switch", UID_PRICE_OPTIMIZATION),
 }
 
 # Documented entity ID per unique_id. Set explicitly on the entities so the IDs do not
@@ -210,6 +225,7 @@ ENTITY_IDS = {
     UID_CANCEL_HOLD: "button.smart_pool_cancel_manual_hold",
     UID_TEST_MODE: "switch.smart_pool_test_mode",
     UID_DETAILED_LOG: "switch.smart_pool_detailed_log",
+    UID_PRICE_OPTIMIZATION: "switch.smart_pool_price_optimization",
 }
 
 # Entities new in 1.0.0 whose registry entries are renamed once to ENTITY_IDS (config entry 2.1 -> 2.2).

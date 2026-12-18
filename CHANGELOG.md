@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.0] - 2026-12-18 – Price-optimised schedule (Tibber + PV forecast)
+
+### Added
+- **Price optimization.** With the new switch `switch.smart_pool_price_optimization` on (default, stored), the daily schedule in summer and winter is planned in the cheapest 15-minute Tibber slots instead of the fixed block times. Slots with at least `pv_free_power_w` forecast PV power (Forecast.Solar) count as 0 ct/kWh. The runtime is unchanged.
+  - The plan of a day is computed as soon as its prices exist (usually about 13:00 the day before) and written once at 00:05. No block starts before 00:30.
+  - 2–3 blocks, each at least 45 min, gaps of at most 10 h (winter: also around midnight; summer: inside the day window).
+  - Summer: all blocks lie between 08:00 and 20:00 and the refill windows are always included. If the target runtime does not fit, the window is filled and `reason` names the missing minutes.
+  - No prices by 00:25: the fixed schedule is used for that day (logged, named in `reason`).
+- New options (new step "Price optimization"): `summer_window_start` (08:00), `summer_window_end` (20:00), `price_min_block_minutes` (45), `price_max_gap_hours` (10), `pv_free_power_w` (1000).
+- Decision log actions `price_plan` (computed), `price_plan_written`, `price_plan_fallback`, `price_optimization`.
+- Tests for the planner and the controller part (219 tests in total). `docs/LOGIC.md` updated.
+
+### Changed
+- With a price plan, different end times also count as a structure change of the schedule (still at most one successful structure rewrite per day).
+- Unchanged: frost protection, manual hold, PV heating, max runtime, interval speeds, and all behaviour with the switch off.
+
+### Dashboard notes
+- New entity: `switch.smart_pool_price_optimization` (on/off, default on).
+- New attribute `price_plan` of `sensor.smart_pool_status`: `day`, `source` (`tibber`, `tibber+pv`, `fallback`), `avg_price_ct`, `fixed_avg_price_ct`, `saving_ct_estimate`, `pv_slots`, `blocks` (list of "HH:MM-HH:MM"). It shows the next day's plan once computed, otherwise today's. Prices are null with source `fallback`; the attribute is null while the switch is off.
+- `active_schedule` and `planned_schedule` keep their format; the times now change daily.
+- No renamed or removed entities.
+
 ## [1.0.12] - 2026-12-13 – No frost entry from the fallback outdoor sensor alone during startup
 
 Seen live 2026-12-13: two HA restarts gave false frost entries. At 13:42:53 the Netatmo sensor and `weather.forecast_home` were unavailable for about 2 s while `sensor.thermometer_garage_temperatur` already read 2.60 °C; with the 1.5 °C offset that is 1.1 °C < 2.0 °C → `frost` and `select.pool_pumpenmodus` → manual, although Netatmo reported 4.7 °C two seconds later (then the 10-min exit wait). 1.0.10 only blocked the frost *exit* during startup, not the entry.

@@ -18,10 +18,12 @@ decision log. See `docs/LOGIC.md`.
 - `custom_components/smart_pool_pump/logic.py` – pure decision logic (unit tested)
 - `custom_components/smart_pool_pump/controller.py` – HA glue: lifecycle (setup/unload, triggers, store, settings) and the evaluation run
 - `custom_components/smart_pool_pump/pool_state.py`, `writer.py`, `verification.py`, `manual.py`, `notifications.py`, `status.py`, `util.py` – the controller's parts: reading the pool, writing, read-back verification and pump check, manual-change detection, decision log and notifications, status attributes
+- `custom_components/smart_pool_pump/price_plan.py` – pure planner of the price-optimised schedule (unit tested); `pricing.py` – Tibber prices, PV forecast, plan in effect
 - `custom_components/smart_pool_pump/tracking.py` – HA-free bookkeeping (own writes, pending verification, retry backoff)
 - `tests/` – pytest unit tests (`python -m pytest tests`)
 - `docs/LOGIC.md` – states, priorities, options, migration
 
 ## Notes
 
+- Price optimization (`switch.smart_pool_price_optimization`, on by default) plans the daily schedule by Tibber price and Forecast.Solar. Without Tibber prices the fixed schedule is used.
 - Test mode (`switch.smart_pool_test_mode`, on by default) logs every decision without writing to the pool.

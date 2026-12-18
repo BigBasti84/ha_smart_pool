@@ -14,6 +14,7 @@ Code layout since 1.0.11 (structure only, same behaviour): `SmartPoolController`
 | `verification.py` | read-back verification (`_verify`), re-apply, revert handling, pump power check (`_check_pump`) |
 | `manual.py` | manual-change detection (`_on_hw_change`), manual hold |
 | `notifications.py` | decision log (`_log`), logbook, notifications (`_notify` / `_resolve`) |
+| `pricing.py` | price plans (1.1.0): Tibber prices, PV forecast, plan in effect, `price_plan` attribute; the planner itself is the pure module `price_plan.py` |
 | `status.py` | status attributes, backwash reminder, entity update signal |
 | `util.py` | shared helpers and the logger (logger name unchanged: `custom_components.smart_pool_pump.controller`) |
 
@@ -131,6 +132,38 @@ If no source is valid, the integration treats it as frost and sends a high-prior
   value is kept.
 - **No refill windows in winter** (since v1.0.4): the refill windows are only needed in summer.
 - Frost protection is unchanged (see above).
+
+## Price-optimised schedule (1.1.0)
+
+With `switch.smart_pool_price_optimization` on (default, stored), the daily schedule of both seasons is planned by price
+instead of the fixed block times. Runtime, interval speeds, frost protection, manual hold, PV heating and max runtime
+are unchanged. With the switch off the fixed schedules above apply.
+
+- **When:** the plan of day D is computed once, as soon as `tibber.get_prices` has D's 15-min prices (tried every 10 min
+  from 12:00 of D−1, usually successful about 13:00). It takes effect at **00:05 of D** and is written then, as the day's
+  one structure rewrite. Until 00:05 the plan of the day before stays. Plans are stored and survive a restart.
+- **No prices:** tried again until 00:25 of D; then the fixed schedule is used for the whole day (log entry
+  `price_plan_fallback`, named in `reason`). A day whose plan was not made in advance (day of installation, season change)
+  also uses the fixed schedule. The plan of the next day is recomputed when the season or a related option changes.
+- **PV:** energy platform of all Forecast.Solar entries. A value is the energy of the period that ends at its timestamp.
+  Slots with ≥ `pv_free_power_w` forecast power count as 0 ct/kWh. Without a forecast, prices alone are used.
+- **Shape:** 2–3 blocks (one only when two are impossible, for example when the whole day window is needed), each ≥
+  `price_min_block_minutes`, gaps ≤ `price_max_gap_hours`, cheapest 15-min slots within these rules (exact optimum by
+  dynamic programming). Minutes the 15-min grid adds are cut at the most expensive block edges.
+- **Winter:** 00:30–23:59. The gap rule also holds around midnight: the first block starts at most the max. gap after the
+  last block of the day before, and the last block ends late enough (14:30 with 10 h) that the next day can keep the rule with a
+  block at 00:30. Coming from the fixed schedule (last block ends 14:00) the first plan starts at 00:30 (gap 10.5 h once).
+  A block up to midnight ends at 23:59 (1 min less).
+- **Summer:** all blocks lie inside `summer_window_start`–`summer_window_end`. The refill windows are always included; one that is not
+  extended keeps its own length. If the target runtime does not fit the window, the window is filled and `reason` names the missing minutes.
+- **Rewrite rule:** with a price plan, different end times also count as a structure change (still at most one successful
+  structure rewrite per day).
+- The computation runs in its own background task (20 s timeout per request), so a slow service never delays frost protection.
+- Status attribute `price_plan`: `day`, `source` (`tibber`, `tibber+pv`, `fallback`), `avg_price_ct`, `fixed_avg_price_ct` (the fixed
+  schedule at the same prices; PV slots count as 0 in both), `saving_ct_estimate` (ct for the day, with the last measured running pump power, or
+  `pump_min_power_w` when none was measured since the start), `pv_slots` (15-min PV slots the plan uses), `blocks`. It shows the next day's
+  plan once computed, otherwise today's; null with the switch off.
+- Log actions: `price_plan` (computed), `price_plan_written`, `price_plan_fallback`, `price_optimization` (switch).
 
 ## Pool interval rules (1.0.5)
 
@@ -351,6 +384,10 @@ first), so the log is still there after an HA restart.
 | `frost_exit_delay_minutes` | 10 | exit condition must hold this long before a frost level is lowered, 0 = at once (since 1.0.10) |
 | `startup_grace_minutes` | 3 | after an HA start, no frost entry from the fallback sensor alone for this long while the main sensor and weather entity give no value, 0 = no wait (since 1.0.12) |
 | `pump_min_power_w` / `pump_verify_seconds` | 150 / 60 | |
+| `summer_window_start` / `summer_window_end` | 08:00 / 20:00 | day window of price plans in summer (since 1.1.0) |
+| `price_min_block_minutes` | 45 | min. length of a price-planned block (since 1.1.0) |
+| `price_max_gap_hours` | 10 | max. gap between price-planned blocks (since 1.1.0) |
+| `pv_free_power_w` | 1000 | forecast PV power from which a 15-min slot counts as 0 ct/kWh (since 1.1.0) |
 | `manual_hold_minutes` | 120 | |
 | `verify_timeout_minutes` | 15 | unavailability grace and verify time |
 | `reapply_after_seconds` | 120 | |
@@ -360,7 +397,7 @@ first), so the log is still there after an HA restart.
 | `update_interval_minutes` | 1 | periodic evaluation (state changes also trigger one, see "Evaluation triggers") |
 | `backwash_interval_summer_days` / `_winter_days` | 10 / 21 | |
 
-Runtime settings (stored, not options): season, summer heating on/off, **test mode (default ON)**, detailed log (default off).
+Runtime settings (stored, not options): season, summer heating on/off, **test mode (default ON)**, detailed log (default off), price optimization (default on, since 1.1.0).
 
 ## Config entry migration (v1 → v2)
 

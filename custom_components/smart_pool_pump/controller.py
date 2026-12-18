@@ -12,6 +12,7 @@ and runs the evaluation; the parts live in their own modules (since 1.0.11):
 - verification.py   read-back verification, re-apply, pump power check
 - manual.py         manual-change detection and the manual hold
 - notifications.py  decision log, logbook, notifications
+- pricing.py        price plans: prices, PV forecast, plan in effect (1.1.0)
 - status.py         status attributes, backwash reminder, entity update signal
 """
 
@@ -57,6 +58,7 @@ from .const import (
 from .manual import ManualChangeMixin
 from .notifications import NotificationsMixin
 from .pool_state import PoolReadings, PoolStateMixin
+from .pricing import PLAN_ACTIVE_MINUTE, PLAN_DEADLINE_MINUTE, PricePlanMixin
 from .status import StatusMixin
 from .tracking import (
     LOG_SIZE,
@@ -76,7 +78,7 @@ STORE_VERSION = 1
 
 
 class SmartPoolController(
-    PoolStateMixin, NotificationsMixin, ManualChangeMixin, WriterMixin, VerificationMixin, StatusMixin
+    PoolStateMixin, PricePlanMixin, NotificationsMixin, ManualChangeMixin, WriterMixin, VerificationMixin, StatusMixin
 ):
     """One instance per config entry."""
 
@@ -112,6 +114,7 @@ class SmartPoolController(
         self.last_structure_rewrite_day: Optional[str] = None
         self.backoff = self._new_backoff()
         self.stats = UnavailabilityStats()
+        self._init_pricing()  # 1.1.0
 
         # runtime only
         self.force_schedule = False
@@ -167,6 +170,8 @@ class SmartPoolController(
         interval = timedelta(minutes=max(1, int(self.cfg.get(CONF_UPDATE_INTERVAL_MIN, 1))))
         self._unsubs.append(async_track_time_interval(hass, self._on_interval, interval))
         self._unsubs.append(async_track_time_change(hass, self._on_midnight, hour=0, minute=0, second=5))
+        for minute in (PLAN_ACTIVE_MINUTE, PLAN_DEADLINE_MINUTE):  # 1.1.0: price plan of the new day / fallback
+            self._unsubs.append(async_track_time_change(hass, self._on_midnight, hour=0, minute=minute, second=5))
 
         # P13: no writes before HA has fully started.
         if hass.is_running:
@@ -218,6 +223,7 @@ class SmartPoolController(
         self.backoff = self._new_backoff(data.get("retry_backoff") or {})
         self.stats = UnavailabilityStats(events=list(data.get("unavailability_events") or []))
         self.stats.prune(dt_util.now())
+        self._load_pricing(data)
         # 1.0.9: the decision log survives a restart (same entry format, newest first)
         self.log = deque(restore_log(data.get("log"), LOG_SIZE), maxlen=LOG_SIZE)
         if stored:
@@ -243,6 +249,9 @@ class SmartPoolController(
             "last_structure_rewrite_day": self.last_structure_rewrite_day,
             "retry_backoff": self.backoff.to_dict(),
             "unavailability_events": self.stats.events,
+            "price_optimization": self.price_optimization,
+            "price_plans": self.price_plans,
+            "price_fallback_day": self.price_fallback_day,
             "log": list(self.log),
         }
 
@@ -339,6 +348,7 @@ class SmartPoolController(
         if user:
             self.force_schedule = True  # season change → set the new season's state immediately
             self.heat_active, self.heat_changed_at = False, None
+            self._price_next_try.clear()  # 1.1.0: plan again for the new season
             self._log("season", "", season, old or "", "season changed", always=True)
             # 1.0.7: never re-apply the old season's writes (live 2026-12-10: the summer heating
             # target was re-applied after the switch to winter)
@@ -416,6 +426,7 @@ class SmartPoolController(
             await self._verify(d, now)
             await self._check_pump(d, now)
         self.force_schedule = False
+        self._schedule_price_update(now)
 
         self._own.prune(now, self._verify_window)
         self._update_status_attrs(d, now, readings.outdoor, readings.source, readings.skipped,

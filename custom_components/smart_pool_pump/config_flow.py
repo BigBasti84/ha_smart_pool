@@ -33,6 +33,8 @@ from .const import (
     CONF_POOL_TEMP_SENSOR,
     CONF_POOL_TEMP_SETTLE_MIN,
     CONF_POOL_VOLUME_M3,
+    CONF_PRICE_MAX_GAP_H,
+    CONF_PRICE_MIN_BLOCK_MIN,
     CONF_PUMP_MIN_POWER_W,
     CONF_PUMP_MODE_SELECT,
     CONF_PUMP_POWER_SENSOR,
@@ -40,6 +42,7 @@ from .const import (
     CONF_PUMP_SPEED_SELECT,
     CONF_PUMP_SWITCH,
     CONF_PUMP_VERIFY_S,
+    CONF_PV_FREE_POWER_W,
     CONF_REAPPLY_AFTER_S,
     CONF_VERIFY_SETTLE_S,
     CONF_REFILL_1_END,
@@ -51,6 +54,8 @@ from .const import (
     CONF_STARTUP_GRACE_MIN,
     CONF_SUMMER_MAX_RUNTIME_MIN,
     CONF_SUMMER_MIN_RUNTIME_MIN,
+    CONF_SUMMER_WINDOW_END,
+    CONF_SUMMER_WINDOW_START,
     CONF_UPDATE_INTERVAL_MIN,
     CONF_RETRY_DELAY_MIN,
     CONF_RETRY_MAX_ATTEMPTS,
@@ -140,6 +145,13 @@ def _step_fields() -> dict[str, list[tuple[str, Any]]]:
             (CONF_PUMP_MIN_POWER_W, _num(0, 3000, 5, "W")),
             (CONF_PUMP_VERIFY_S, _num(10, 600, 5, "s")),
         ],
+        "price": [
+            (CONF_SUMMER_WINDOW_START, _TIME),
+            (CONF_SUMMER_WINDOW_END, _TIME),
+            (CONF_PRICE_MIN_BLOCK_MIN, _num(15, 240, 15, "min")),
+            (CONF_PRICE_MAX_GAP_H, _num(1, 24, 0.5, "h")),
+            (CONF_PV_FREE_POWER_W, _num(0, 50000, 50, "W")),
+        ],
         "timing": [
             (CONF_HOLD_DURATION_MIN, _num(5, 1440, 5, "min")),
             (CONF_VERIFY_TIMEOUT_MIN, _num(1, 240, 1, "min")),
@@ -154,7 +166,7 @@ def _step_fields() -> dict[str, list[tuple[str, Any]]]:
     }
 
 
-STEPS = ["hardware", "sources", "summer", "winter", "timing"]
+STEPS = ["hardware", "sources", "summer", "winter", "price", "timing"]
 
 
 def _schema(step: str, current: dict[str, Any]) -> vol.Schema:
@@ -214,6 +226,9 @@ class SmartPoolConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_winter(self, user_input=None):
         return await self._step("winter", user_input)
 
+    async def async_step_price(self, user_input=None):
+        return await self._step("price", user_input)
+
     async def async_step_timing(self, user_input=None):
         return await self._step("timing", user_input)
 
@@ -248,6 +263,9 @@ class SmartPoolOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_winter(self, user_input=None):
         return await self._step("winter", user_input)
+
+    async def async_step_price(self, user_input=None):
+        return await self._step("price", user_input)
 
     async def async_step_timing(self, user_input=None):
         return await self._step("timing", user_input)

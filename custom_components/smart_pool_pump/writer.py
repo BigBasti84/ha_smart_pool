@@ -280,6 +280,10 @@ class WriterMixin:
                 self._log("schedule_repair", "", "", "",
                           "pool schedule is invalid (" + "; ".join(d.schedule_problems) + ") → repair write",
                           always=True)
+            if self._price_active is not None:
+                self._log("price_plan_written", "", ", ".join(f"{L.fmt_time(a)[:5]}-{L.fmt_time(b)[:5]}"
+                          for a, b in sorted(map(tuple, self._price_active["blocks"])) if a != b), "",
+                          f"price plan for {self._price_active['day']} written to the pool", always=True)
         label = ", ".join(f"{e.split('.', 1)[1]}={v}" for e, v in batch.items())
         self._pending.append(PendingVerify(written=batch, written_at=now, label=label,
                                            previous={e: previous.get(e) for e in batch}, tags=tags))
