@@ -9,6 +9,7 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 - Released: 2026-12-18
 - Changes and entity changes: `CHANGELOG.md` → `## [1.1.0]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
+- Installed in HA (2026-12-18 23:45): OK – installed_version v1.1.0, one restart (23:42, HA back, recorder run 23:43:06). Release and Validate workflows green (219 tests; Release run https://github.com/BigBasti84/ha_smart_pool/actions/runs/50403565660). No system log entries from smart_pool_pump. `switch.smart_pool_price_optimization` on; `sensor.smart_pool_status` attribute `price_plan` at 23:43:38: 2026-12-19, `tibber+pv`, 00:30-01:15, 10:30-13:00, 23:00-23:45, avg 12.73 ct (fixed 32.58 ct), 10 PV slots. Status `frost` before and after the restart (Netatmo -1.7 °C), pump confirmed running (224 W), `select.pool_pumpenmodus` manual, test mode off. **Not observed live:** writing a price plan to the pool. During frost no schedule is written, so the pool keeps 01:00-02:30, 04:30-06:00, 13:00-14:00 until frost ends; the plan of that day is then written (log action `price_plan_written`). 2026-12-18 itself shows `price_plan_fallback` in the log, as expected on the installation day.
 
 ## Code requests
 
