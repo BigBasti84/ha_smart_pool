@@ -246,6 +246,22 @@ it was suspended for the rest of the day).
   - A value that never showed the written value and is still different (and stable) after `reapply_after_seconds`
     (120 s) and the settle time is written **once** more. Still wrong after `verify_timeout_minutes` (15 min) = failed.
   - Every state report of a verified entity is in the detailed log (`report`, seconds since the write).
+- **Lost schedule → complete repair (1.1.1).** Live 2026-12-22 00:05: after a safe-order write of intervals 1 and 2,
+  the pool reset interval 3 (not written) to 00:00:01-00:00:01 and 1/2 to 00:00:00-00:00:00 / 00:00:00-18:12:16 – values
+  the integration never wrote. The re-apply wrote only `1_ende`/`1_start` in plain order, 2 and 3 stayed wrong and the
+  pump ran ~34 min outside the plan until the retry at 00:42. The cause on the pool/cloud side is unknown; since 1.1.1:
+  - Every schedule batch remembers the times it did **not** write (`PendingVerify.others`). If one of them changes
+    during the verification, the decision log gets **`schedule_lost`** once per batch, with the reported values of all
+    6 times including seconds (`1: 00:00:00-00:00:00, 2: 00:00:00-18:12:16, 3: 00:00:01-00:00:01`).
+  - When a **revert** is decided (after the settle time, as before – a stale snapshot that corrects itself within the
+    settle time writes nothing) and an interval outside the batch changed, or the pool's schedule is invalid, the
+    **complete planned schedule** is re-applied instead of the batch: the times that differ from the plan (slot
+    assignment computed fresh from the current pool values, safe write order), then the speeds that differ. The batch
+    then verifies **all 6 times**. Not in frost, manual hold or while a schedule entity is unavailable (then as before).
+  - **No plain order for a part (1.1.1):** a partial schedule re-apply for which `plan_schedule_writes` finds no order,
+    or which would leave an invalid schedule, is replaced by the complete planned schedule (`schedule_order` entry
+    "complete schedule"); extra times written that way join the batch's verification. The plain order is only the last
+    resort for the complete schedule.
 - **Re-apply only what is still wanted (1.0.7):** a re-apply writes only values the current decision still wants (season
   plan, mode, switch, speed, heating target). A user season change drops the pending verifications of the old season
   (`verify_dropped`). Live 2026-12-10: the summer heating target was re-applied after the switch to winter.
@@ -263,6 +279,11 @@ User request 2026-12-10: failed writes are retried after some time instead of wa
   (**30 min**), then after **60 min**, then after **120 min** (doubling); at most `retry_max_attempts` (**4**) attempts
   per day. After the last one: `retry_exhausted` entry, **one notification**, no further write of that kind until the
   next day.
+- **Faster first retry while the pool schedule is invalid (1.1.1):** if a failed `schedule` attempt leaves an
+  invalid schedule on the pool (`schedule_problems` not empty, e.g. overlapping intervals), the first retry comes after
+  `retry_delay_invalid_minutes` (**5 min**) instead of 30 min (the `retry_scheduled` reason names the problems). Later
+  retries are unchanged (60, 120 min); `retry_max_attempts` is unchanged. A failed write that leaves a valid schedule
+  keeps the 30 min.
 - The counter is reset by a **success** (verified write of that kind), a **new day**, or a **state change** (season
   changed with the select, frost entry or frost exit) – `retry_reset` entry.
 - Decision log: `retry_scheduled` (attempt n failed, next attempt at …), `retry_wait` (a write is held back, once per
@@ -318,7 +339,7 @@ The same entries go to the HA logbook on `sensor.smart_pool_status`.
 Since 1.0.9 the last 50 entries are stored with the runtime data and restored at startup (same format, newest
 first), so the log is still there after an HA restart.
 
-- Always logged: state changes, season/test-mode changes, manual change/hold end, frost override, schedule problems, notifications, verification results, re-applies and write failures.
+- Always logged: state changes, season/test-mode changes, manual change/hold end, frost override, schedule problems, notifications, verification results, re-applies and write failures, `schedule_lost` (1.1.1).
 - Test mode: `would_set` for every value that would be written, with the reason. An unchanged `would_set` is repeated at most once per hour.
 - Detailed log on (test mode off): additionally every `set` (also intermediate schedule values), the planned
   `schedule_order`, and every state `report` of an entity being verified (with the seconds since the write), so the raw
@@ -393,6 +414,7 @@ first), so the log is still there after an HA restart.
 | `reapply_after_seconds` | 120 | |
 | `verify_settle_seconds` | 180 | a write is decided (verified/reverted) only after this time and when its values were stable for this time (90 until 1.0.6) |
 | `retry_delay_minutes` | 30 | first retry after a failed write; then 2×, 4× (30, 60, 120 min) |
+| `retry_delay_invalid_minutes` | 5 | first retry of a failed `schedule` write while the pool's schedule is invalid (1.1.1) |
 | `retry_max_attempts` | 4 | attempts per write kind per day |
 | `update_interval_minutes` | 1 | periodic evaluation (state changes also trigger one, see "Evaluation triggers") |
 | `backwash_interval_summer_days` / `_winter_days` | 10 / 21 | |

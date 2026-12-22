@@ -79,6 +79,7 @@ CONF_REAPPLY_AFTER_S = "reapply_after_seconds"
 CONF_VERIFY_SETTLE_S = "verify_settle_seconds"
 CONF_UPDATE_INTERVAL_MIN = "update_interval_minutes"
 CONF_RETRY_DELAY_MIN = "retry_delay_minutes"
+CONF_RETRY_DELAY_INVALID_MIN = "retry_delay_invalid_minutes"  # 1.1.1: first schedule retry while the pool schedule is invalid
 CONF_RETRY_MAX_ATTEMPTS = "retry_max_attempts"
 CONF_BACKWASH_INTERVAL_SUMMER_DAYS = "backwash_interval_summer_days"
 CONF_BACKWASH_INTERVAL_WINTER_DAYS = "backwash_interval_winter_days"
@@ -142,6 +143,7 @@ DEFAULTS: dict[str, object] = {
     CONF_VERIFY_SETTLE_S: 180,
     CONF_UPDATE_INTERVAL_MIN: 1,
     CONF_RETRY_DELAY_MIN: 30,
+    CONF_RETRY_DELAY_INVALID_MIN: 5,
     CONF_RETRY_MAX_ATTEMPTS: 4,
     CONF_BACKWASH_INTERVAL_SUMMER_DAYS: 10,
     CONF_BACKWASH_INTERVAL_WINTER_DAYS: 21,

@@ -1501,3 +1501,164 @@ def test_startup_grace_zero_and_reload_while_running_enter_frost_at_once():
         assert ctrl.frost_level == L.FROST
 
     run(scenario)
+
+
+# ---------------------------------------------------------------------------
+# 1.1.1: the pool loses its schedule after a write (live 2026-12-22 00:05)
+# ---------------------------------------------------------------------------
+def _times(hass):
+    return [hass.states.get(e).state for pair in zip(STARTS, ENDS) for e in pair]
+
+
+async def _write_plan_with_interval_3_kept(hass, ctrl):
+    """Pool 1 = 00:30-01:15, 2 = 10:30-13:00, 3 = 13:00-14:00 → plan writes slots 1 and 2 only."""
+    set_schedule(hass, [(30, 75), (630, 780), (780, 840)])
+    await evaluate(hass, ctrl)
+    p = ctrl._pending[0]
+    assert STARTS[2] not in p.written and ENDS[2] not in p.written
+    assert p.others == {STARTS[2]: "13:00:00", ENDS[2]: "14:00:00"}
+    return p
+
+
+def test_revert_with_a_lost_untouched_interval_reapplies_the_complete_schedule():
+    async def scenario():
+        hass, ctrl = await make()
+        await _write_plan_with_interval_3_kept(hass, ctrl)
+        first = len(hass.services.writes())
+        await evaluate(hass, ctrl, seconds=10)  # read-back matches
+        # the pool resets: 3 (not written) → 00:00:01, 2 → 00:00:00-18:12:16, 1 → 00:00:00-00:00:00
+        for ent, val in ((STARTS[2], "00:00:01"), (ENDS[2], "00:00:01"), (STARTS[1], "00:00:00"),
+                         (ENDS[1], "18:12:16"), (STARTS[0], "00:00:00"), (ENDS[0], "00:00:00")):
+            hass.states.set(ent, val)
+        await evaluate(hass, ctrl, seconds=10)
+        lost = entries(ctrl, "schedule_lost")
+        assert len(lost) == 1 and lost[0]["entity"] == f"{STARTS[2]}, {ENDS[2]}"
+        assert lost[0]["reason"].endswith(
+            "pool reports 1: 00:00:00-00:00:00, 2: 00:00:00-18:12:16, 3: 00:00:01-00:00:01")
+        assert len(hass.services.writes()) == first  # nothing written before the settle time
+        await evaluate(hass, ctrl, seconds=181)
+        # the re-apply covers the complete schedule, not only the reverted slots 1 and 2
+        repair = hass.services.writes()[first:]
+        assert {e for e, _v in repair if e.startswith("time.")} == set(STARTS + ENDS)
+        reapply = entries(ctrl, "reapply")
+        assert len(reapply) == 1
+        assert "interval times outside the batch changed" in reapply[0]["reason"]
+        assert "complete planned schedule re-applied once" in reapply[0]["reason"]
+        assert "plain order" not in [e["value"] for e in entries(ctrl, "schedule_order")]
+        p = ctrl._pending[0]
+        assert set(p.written) >= set(STARTS + ENDS) and p.others == {}
+        # slot assignment computed fresh from the pool values (the slot order may change)
+        assert sorted(ctrl._raw_schedule()) == sorted(WINTER)
+        assert ctrl._raw_schedule() == [tuple(iv) for iv in ctrl.decision.pool_slots]
+        assert len(entries(ctrl, "schedule_lost")) == 1  # once per batch
+        # all 6 times verified
+        await evaluate(hass, ctrl, seconds=10)
+        await evaluate(hass, ctrl, seconds=181)
+        assert entries(ctrl, "verified")[-1]["value"] == p.label
+        assert all(L.fmt_time(m) in p.written.values() for iv in WINTER for m in iv)
+        assert ctrl.backoff.entries == {}
+
+    run(scenario)
+
+
+def test_revert_into_an_invalid_schedule_reapplies_the_complete_schedule():
+    async def scenario():
+        hass, ctrl = await make()
+        await _write_plan_with_interval_3_kept(hass, ctrl)
+        first = len(hass.services.writes())
+        await evaluate(hass, ctrl, seconds=10)
+        hass.states.set(ENDS[0], "14:30:00")  # 1 = 01:00-14:30 overlaps 2 and the untouched, unchanged 3
+        await evaluate(hass, ctrl, seconds=10)
+        assert entries(ctrl, "schedule_lost") == []
+        await evaluate(hass, ctrl, seconds=181)
+        assert "pool schedule invalid (intervals 1 and 2 overlap; intervals 1 and 3 overlap)" in entries(ctrl, "reapply")[-1]["reason"]
+        assert ctrl._raw_schedule() == WINTER
+        assert set(ctrl._pending[0].written) >= set(STARTS + ENDS)
+        assert hass.services.writes()[first:] == [(ENDS[0], "02:30:00")]  # only what differs is written
+
+    run(scenario)
+
+
+def test_revert_of_part_of_a_valid_schedule_reapplies_the_batch_as_before():
+    async def scenario():
+        hass, ctrl = await make()
+        await _write_plan_with_interval_3_kept(hass, ctrl)
+        first = len(hass.services.writes())
+        await evaluate(hass, ctrl, seconds=10)
+        hass.states.set(ENDS[0], "02:00:00")  # valid, nothing outside the batch changed
+        await evaluate(hass, ctrl, seconds=10)
+        await evaluate(hass, ctrl, seconds=181)
+        assert entries(ctrl, "reapply")[-1]["reason"].startswith("pool reverted, re-applied once")
+        assert hass.services.writes()[first:] == [(ENDS[0], "02:30:00")]
+        assert STARTS[2] not in ctrl._pending[0].written
+
+    run(scenario)
+
+
+def test_stale_snapshot_within_the_settle_time_writes_nothing_extra():
+    async def scenario():
+        hass, ctrl = await make()
+        await _write_plan_with_interval_3_kept(hass, ctrl)
+        first = len(hass.services.writes())
+        await evaluate(hass, ctrl, seconds=30)
+        hass.states.set(STARTS[0], "00:30:00")  # stale cloud snapshot: the old value
+        hass.states.set(ENDS[0], "01:15:00")
+        await evaluate(hass, ctrl, seconds=5)
+        hass.states.set(STARTS[0], "01:00:00")  # the real value arrives
+        hass.states.set(ENDS[0], "02:30:00")
+        await evaluate(hass, ctrl, seconds=35)
+        await evaluate(hass, ctrl, seconds=181)
+        assert len(hass.services.writes()) == first
+        assert "reapply" not in actions(ctrl) and "schedule_lost" not in actions(ctrl)
+        assert len(entries(ctrl, "verified")) == 1
+
+    run(scenario)
+
+
+def test_partial_reapply_without_safe_order_writes_the_complete_schedule(_env):
+    async def scenario():
+        hass, ctrl = await make()
+        set_schedule(hass, [(500, 560), (270, 360), (100, 200)])
+        full = {e: L.fmt_time(m) for (s, en), iv in zip(zip(STARTS, ENDS), WINTER) for e, m in ((s, iv[0]), (en, iv[1]))}
+        part = {STARTS[0]: "01:00:00", ENDS[0]: "02:30:00"}  # would overlap 3 = 01:40-03:20
+        written = await ctrl._write_schedule(part, clock.now, "test", full)
+        order = entries(ctrl, "schedule_order")
+        assert order[0]["value"] == "complete schedule"
+        assert ctrl._raw_schedule() == WINTER
+        assert set(written) >= {STARTS[0], ENDS[0], STARTS[2], ENDS[2]}
+        # without the complete schedule: the old behaviour (part only)
+        hass2, ctrl2 = await make()
+        set_schedule(hass2, [(500, 560), (270, 360), (100, 200)])
+        await ctrl2._write_schedule(part, clock.now, "test")
+        assert {e for e, _v in hass2.services.writes()} <= set(part)
+
+    run(scenario)
+
+
+def test_failed_schedule_attempt_retries_after_5_min_only_while_the_schedule_is_invalid():
+    async def scenario():
+        hass, ctrl = await make()
+        d = L.Decision(status="x", reason="r")
+        set_schedule(hass, [(60, 150), (100, 360), (780, 840)])  # 1 and 2 overlap
+        await ctrl._attempt_failed("schedule", d, clock.now, "test")
+        assert ctrl.backoff.next_at("schedule", clock.now) == clock.now + timedelta(minutes=5)
+        retry = entries(ctrl, "retry_scheduled")[-1]
+        assert retry["reason"].endswith("(pool schedule invalid: intervals 1 and 2 overlap)")
+        # later retries double as before (30 min × 2)
+        await ctrl._attempt_failed("schedule", d, clock.now, "test")
+        assert ctrl.backoff.next_at("schedule", clock.now) == clock.now + timedelta(minutes=60)
+
+        hass, ctrl = await make()
+        await ctrl._attempt_failed("schedule", d, clock.now, "test")  # valid schedule
+        assert ctrl.backoff.next_at("schedule", clock.now) == clock.now + timedelta(minutes=30)
+        # other write kinds keep 30 min even with an invalid schedule
+        set_schedule(hass, [(60, 150), (100, 360), (780, 840)])
+        await ctrl._attempt_failed("mode", d, clock.now, "test")
+        assert ctrl.backoff.next_at("mode", clock.now) == clock.now + timedelta(minutes=30)
+        # option
+        hass, ctrl = await make(cfg={K.CONF_RETRY_DELAY_INVALID_MIN: 12})
+        set_schedule(hass, [(60, 150), (100, 360), (780, 840)])
+        await ctrl._attempt_failed("schedule", d, clock.now, "test")
+        assert ctrl.backoff.next_at("schedule", clock.now) == clock.now + timedelta(minutes=12)
+
+    run(scenario)

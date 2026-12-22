@@ -60,6 +60,7 @@ class VerificationMixin:
                           times: _VerifyTimes) -> bool:
         """Check one batch. Returns True while it stays pending (or watched for a late revert)."""
         settle = times.settle
+        self._check_schedule_lost(p)
         states = {e: self._value(e) for e in p.written}
         action, ents = p.update(now, states, times.reapply_after, times.timeout, settle)
         if p.verified_at is not None and action != "reverted":
@@ -71,7 +72,7 @@ class VerificationMixin:
         if action == "reapply":
             return await self._reapply_mismatch(p, ents, desired, now)
         if action == "reverted":
-            kept = await self._handle_revert(p, ents, states, desired, now, settle)
+            kept = await self._handle_revert(p, ents, states, desired, now, settle, d)
             if kept is not None:
                 return kept
             action = "failed"
@@ -86,13 +87,69 @@ class VerificationMixin:
                       f"read-back differs, but the current decision no longer wants these values ({p.label})",
                       always=True)
             return False
-        await self._rewrite(p, wanted, now, f"re-apply ({p.label})")
+        await self._rewrite(p, wanted, now, f"re-apply ({p.label})", self._planned_times(desired))
         self._log("reapply", ", ".join(wanted), "", "", f"read-back differs, re-applied once ({p.label})",
                   verified=False, always=True)
         return True
 
+    # ------------------------------------------------- 1.1.1: lost schedule
+    def _check_schedule_lost(self, p: PendingVerify) -> list[str]:
+        """Times the batch did not write that changed since the write; logged once per batch."""
+        changed = [e for e, before in p.others.items()
+                   if before is not None and self._value(e) is not None and not values_equal(before, self._value(e))]
+        if changed and not p.lost_logged:
+            p.lost_logged = True
+            self._log("schedule_lost", ", ".join(changed), "", "",
+                      f"interval times this write did not touch changed during the verification ({p.label}); "
+                      f"pool reports {self._reported_schedule()}",
+                      verified=False, always=True)
+        return changed
+
+    def _reported_schedule(self) -> str:
+        """All 6 times as the pool reports them (with seconds), e.g. '1: 00:00:00-00:00:00, 2: …'."""
+        times = self._time_entities()
+        return ", ".join(f"{i // 2 + 1}: {self._value(times[i])}-{self._value(times[i + 1])}"
+                         for i in range(0, len(times) - 1, 2))
+
+    def _full_repair_reason(self, p: PendingVerify, d: L.Decision, desired: dict[str, str]) -> str:
+        """Why the complete planned schedule has to be re-applied instead of the batch ('' = not needed)."""
+        if (not any(e in p.written for e in self._time_entities()) or not self._planned_times(desired)
+                or d.frost_level != L.FROST_NONE or d.status == L.STATUS_MANUAL_HOLD
+                or any(self._unavailable(e) for e in self._schedule_entities)):
+            return ""
+        lost = self._check_schedule_lost(p)
+        if lost:
+            return "interval times outside the batch changed (" + ", ".join(e.split(".", 1)[1] for e in lost) + ")"
+        problems = self._pool_schedule_problems()
+        if problems:
+            return "pool schedule invalid (" + "; ".join(problems) + ")"
+        return ""
+
+    async def _reapply_complete(self, p: PendingVerify, desired: dict[str, str], now: datetime, why: str) -> None:
+        """Write the complete planned schedule (times in a fresh safe order, then the speeds that
+        differ) and verify all 6 times as this batch."""
+        planned = self._planned_times(desired)
+        before = {e: self._value(e) for e in self._schedule_entities}
+        speeds = {e: desired[e] for e in self._schedule_entities
+                  if e not in planned and e in desired and not values_equal(desired[e], before.get(e))}
+        times = {e: v for e, v in planned.items() if not values_equal(v, before.get(e))}
+        self._writing = set(self._schedule_entities)
+        try:
+            written = await self._write_schedule(times, now, why) if times else {}
+            all_times = all(e in written for e in times)
+            for e, value in speeds.items():
+                if all_times:  # like `_write_batch`: speeds only after all times
+                    await self._write(e, self._kind(e), value, now, why)
+        finally:
+            self._writing = set()
+        p.written = {**planned, **(speeds if all_times else {})}
+        p.previous = {e: before.get(e) for e in p.written}
+        p.others = {}
+        p.label = ", ".join(f"{e.split('.', 1)[1]}={v}" for e, v in p.written.items())
+
     async def _handle_revert(self, p: PendingVerify, ents: list[str], states: dict[str, Optional[str]],
-                             desired: dict[str, str], now: datetime, settle: timedelta) -> Optional[bool]:
+                             desired: dict[str, str], now: datetime, settle: timedelta,
+                             d: L.Decision) -> Optional[bool]:
         """The pool took the values and went back. Returns True (re-applied, keep), False
         (no longer wanted, drop) or None (already re-applied once → failed)."""
         details = ", ".join(
@@ -115,8 +172,20 @@ class VerificationMixin:
             return False
         if p.reapplied:
             return None
+        complete = self._full_repair_reason(p, d, desired)
+        if complete:
+            # 1.1.1: repair the whole schedule, not only the reverted batch
+            label = p.label
+            await self._reapply_complete(p, desired, now, f"complete schedule re-apply after revert ({label})")
+            p.restart(now)
+            self._log("reapply", ", ".join(p.written), "", "",
+                      f"pool reverted and {complete} → complete planned schedule re-applied once, "
+                      f"all 6 times verified ({label})",
+                      verified=False, always=True)
+            self.request_run(delay=float(settle.total_seconds()) + 1)
+            return True
         p.written = {e: p.written[e] for e in wanted}  # only what the decision still wants
-        await self._rewrite(p, wanted, now, f"re-apply after revert ({p.label})")
+        await self._rewrite(p, wanted, now, f"re-apply after revert ({p.label})", self._planned_times(desired))
         p.restart(now)
         self._log("reapply", ", ".join(p.written), "", "", f"pool reverted, re-applied once ({p.label})",
                   verified=False, always=True)

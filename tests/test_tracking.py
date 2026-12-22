@@ -362,3 +362,13 @@ def test_power_sensor_triggers_only_when_crossing_the_threshold():
     assert T.crossed_threshold(480.0, 0.0, 150.0)  # pump stopped
     assert T.crossed_threshold(480.0, None, 150.0)  # sensor unavailable while running
     assert T.crossed_threshold(None, 480.0, 150.0)
+
+
+def test_backoff_fast_first_retry_then_doubles_as_before():
+    now = datetime(2026, 12, 22, 0, 12, 56)
+    b = T.RetryBackoff(timedelta(minutes=30), 4, fast_delay=timedelta(minutes=5))
+    assert b.failed("schedule", now, fast=True) == (1, now + timedelta(minutes=5))
+    assert b.failed("schedule", now, fast=True) == (2, now + timedelta(minutes=60))
+    assert b.failed("schedule", now) == (3, now + timedelta(minutes=120))
+    assert b.failed("schedule", now, fast=True) == (4, None)
+    assert T.RetryBackoff().fast_delay == timedelta(minutes=5)

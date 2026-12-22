@@ -101,10 +101,15 @@ class WriterMixin:
             await self._notify("verify_failed", "Smart Pool: pool settings not applied",
                                f"The pool does not keep the written values (after one re-apply): {details}")
             return
-        failures, nxt = self.backoff.failed(key, now)
+        # 1.1.1: a failed schedule write that leaves an invalid schedule on the pool is retried sooner
+        problems = self._pool_schedule_problems() if key == "schedule" else []
+        failures, nxt = self.backoff.failed(key, now, fast=bool(problems))
         if nxt is not None:
+            invalid = (f" (pool schedule invalid: {'; '.join(problems)})"
+                       if problems and failures == 1 else "")
             self._log("retry_scheduled", key, nxt.strftime("%H:%M"), str(failures),
-                      f"attempt {failures}/{self.backoff.max_attempts} failed → next attempt at {nxt.strftime('%H:%M')}",
+                      f"attempt {failures}/{self.backoff.max_attempts} failed → next attempt at {nxt.strftime('%H:%M')}"
+                      + invalid,
                       always=True)
             return
         self._log("retry_exhausted", key, "", str(failures),
@@ -114,6 +119,26 @@ class WriterMixin:
                            f"Smart Pool: {key} not applied today",
                            f"The pool did not keep the {key} write after {failures} attempts today: {details}. "
                            "No further attempt until tomorrow or a state change (season, frost).")
+
+    def _time_entities(self) -> list[str]:
+        """The 6 interval time entities in slot order (1_start, 1_end, 2_start …)."""
+        out = []
+        for i in range(3):
+            out += [self._e(CONF_INTERVAL_STARTS[i]), self._e(CONF_INTERVAL_ENDS[i])]
+        return [e for e in out if e]
+
+    def _pool_schedule_problems(self) -> list[str]:
+        """Problems of the schedule the pool reports now (empty: valid, or not readable)."""
+        if any(self._unavailable(e) for e in self._schedule_entities):
+            return []
+        return L.validate_schedule(self._active_schedule()[0])
+
+    def _planned_times(self, desired: dict[str, str]) -> dict[str, str]:
+        """Complete planned schedule (all 6 times) from the desired values, or {} if not complete."""
+        times = self._time_entities()
+        if len(times) != 6 or not all(e in desired for e in times):
+            return {}
+        return {e: desired[e] for e in times}
 
     @staticmethod
     def _kind(entity_id: str) -> str:
@@ -158,11 +183,8 @@ class WriterMixin:
                 return i, "end"
         return None
 
-    async def _write_schedule(self, targets: dict[str, str], now: datetime, why: str) -> dict[str, str]:
-        """Write schedule times so the pool never sees overlapping intervals.
-
-        `targets`: time entity -> 'HH:MM:SS'. Returns the entities written (final values).
-        """
+    def _schedule_order(self, targets: dict[str, str]) -> tuple[list[L.Interval], Optional[list[tuple[int, str, int]]]]:
+        """(schedule after writing `targets`, safe write order or None) from the current pool values."""
         raw: list[tuple[Optional[int], Optional[int]]] = []
         desired: list[L.Interval] = []
         for i in range(3):
@@ -176,7 +198,35 @@ class WriterMixin:
                 L.parse_hhmm(want_e) if want_e else (cur_e if cur_e is not None else 0),
             ))
         current = [(a, b) if a is not None and b is not None else None for a, b in raw]
-        plan = L.plan_schedule_writes(current, desired, raw)
+        return desired, L.plan_schedule_writes(current, desired, raw)
+
+    async def _write_schedule(self, targets: dict[str, str], now: datetime, why: str,
+                              full: Optional[dict[str, str]] = None) -> dict[str, str]:
+        """Write schedule times so the pool never sees overlapping intervals.
+
+        `targets`: time entity -> 'HH:MM:SS'. Returns the entities written (final values).
+        `full` (1.1.1): the complete planned schedule (all 6 times). If `targets` is only
+        part of it and no safe write order exists for that part, or the part would leave
+        an invalid schedule, the complete planned schedule is written instead. The plain
+        order is only used as the last resort for the complete schedule.
+        """
+        desired, plan = self._schedule_order(targets)
+        extra = {e: v for e, v in (full or {}).items()
+                 if e not in targets and not values_equal(v, self._value(e))}
+        if extra:
+            problem = ""
+            if plan is None:
+                problem = "no write order without overlapping intervals found for the part"
+            else:
+                after = L.validate_schedule(L.normalize_active(desired))
+                if after:
+                    problem = "the part would leave an invalid schedule (" + "; ".join(after) + ")"
+            if problem:
+                self._log("schedule_order", "", "complete schedule", "",
+                          f"{problem} → complete planned schedule written instead of "
+                          f"{', '.join(e.split('.', 1)[1] for e in targets)}",
+                          always=True)
+                return await self._write_schedule({**targets, **extra}, now, why)
         steps: list[tuple[str, str]] = []
         if plan is None:
             self._log("schedule_order", "", "plain order", "", "no write order without overlapping intervals found",
@@ -243,12 +293,13 @@ class WriterMixin:
         return todo
 
     async def _write_batch(self, todo: list[Todo], sched: list[Todo], schedule_ents: set[str],
-                           now: datetime, why: str) -> tuple[dict[str, str], set[str]]:
+                           now: datetime, why: str,
+                           full: Optional[dict[str, str]] = None) -> tuple[dict[str, str], set[str]]:
         """Write the batch in order. Returns (entity -> written value, failed write kinds)."""
         batch: dict[str, str] = {}
         times = {e: v for e, k, v, _c in sched if k == "time"}
         if times:
-            batch.update(await self._write_schedule(times, now, why))
+            batch.update(await self._write_schedule(times, now, why, full))
         failed_keys: set[str] = set()
         if times and not all(e in batch for e in times):
             failed_keys.add("schedule")
@@ -285,8 +336,13 @@ class WriterMixin:
                           for a, b in sorted(map(tuple, self._price_active["blocks"])) if a != b), "",
                           f"price plan for {self._price_active['day']} written to the pool", always=True)
         label = ", ".join(f"{e.split('.', 1)[1]}={v}" for e, v in batch.items())
+        others: dict[str, Optional[str]] = {}
+        if any(e in batch for e in self._time_entities()):
+            # 1.1.1: the times this batch did not write, to notice when the pool loses them
+            others = {e: self._value(e) for e in self._time_entities() if e not in batch}
         self._pending.append(PendingVerify(written=batch, written_at=now, label=label,
-                                           previous={e: previous.get(e) for e in batch}, tags=tags))
+                                           previous={e: previous.get(e) for e in batch}, tags=tags,
+                                           others=others))
         # check back when the settle time is over; state reports also trigger a run
         self.request_run(delay=float(self.cfg[CONF_VERIFY_SETTLE_S]) + 1)
 
@@ -309,7 +365,8 @@ class WriterMixin:
         if any(k == "time" for _e, k, _v, _c in sched):
             self._writing |= schedule_ents  # the safe write order may touch other slots
         try:
-            batch, failed_keys = await self._write_batch(todo, sched, schedule_ents, now, why)
+            full = self._planned_times(self._desired_values(d)) if sched else {}
+            batch, failed_keys = await self._write_batch(todo, sched, schedule_ents, now, why, full)
             for key in failed_keys:
                 await self._attempt_failed(key, d, now, "write error (see decision log)")
             if batch:
@@ -317,15 +374,27 @@ class WriterMixin:
         finally:
             self._writing = set()
 
-    async def _rewrite(self, p: PendingVerify, ents: list[str], now: datetime, why: str) -> None:
-        """Write the given entities of a batch once more (schedule times in safe order)."""
+    async def _rewrite(self, p: PendingVerify, ents: list[str], now: datetime, why: str,
+                       full: Optional[dict[str, str]] = None) -> None:
+        """Write the given entities of a batch once more (schedule times in safe order).
+
+        1.1.1: `full` = complete planned schedule; if the part cannot be written safely
+        (see `_write_schedule`), the complete schedule is written and the extra times
+        join the batch's verification.
+        """
         schedule_ents = set(self._schedule_entities)
         times = {e: p.written[e] for e in p.written if e in schedule_ents and self._kind(e) == "time"
                  and (e in ents or not values_equal(p.written[e], self._value(e)))}
         self._writing = set(ents) | set(times) | (schedule_ents if times else set())
         try:
             if times:
-                await self._write_schedule(times, now, why)
+                before = {e: self._value(e) for e in self._time_entities()}
+                written = await self._write_schedule(times, now, why, full)
+                for e, value in written.items():
+                    if e not in p.written:
+                        p.written[e] = value
+                        p.previous[e] = before.get(e)
+                        p.others.pop(e, None)
             for e in ents:
                 if e in times or values_equal(p.written[e], self._value(e)):
                     continue

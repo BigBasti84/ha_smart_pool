@@ -134,6 +134,7 @@
           "verify_settle_seconds": "Verify settle time",
           "update_interval_minutes": "Evaluation interval",
           "retry_delay_minutes": "First retry after",
+          "retry_delay_invalid_minutes": "First retry after (pool schedule invalid)",
           "retry_max_attempts": "Max attempts per day",
           "backwash_interval_summer_days": "Backwash interval summer",
           "backwash_interval_winter_days": "Backwash interval winter"
@@ -284,6 +285,7 @@
           "verify_settle_seconds": "Verify settle time",
           "update_interval_minutes": "Evaluation interval",
           "retry_delay_minutes": "First retry after",
+          "retry_delay_invalid_minutes": "First retry after (pool schedule invalid)",
           "retry_max_attempts": "Max attempts per day",
           "backwash_interval_summer_days": "Backwash interval summer",
           "backwash_interval_winter_days": "Backwash interval winter"

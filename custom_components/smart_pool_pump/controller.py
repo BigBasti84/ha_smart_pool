@@ -44,6 +44,7 @@ from .const import (
     CONF_PUMP_POWER_SENSOR,
     CONF_PUMP_RUNNING_SENSOR,
     CONF_PUMP_SWITCH,
+    CONF_RETRY_DELAY_INVALID_MIN,
     CONF_RETRY_DELAY_MIN,
     CONF_RETRY_MAX_ATTEMPTS,
     CONF_SOLAR_EXCESS_SENSOR,
@@ -144,6 +145,7 @@ class SmartPoolController(
             first_delay=timedelta(minutes=max(1, int(self.cfg.get(CONF_RETRY_DELAY_MIN) or 30))),
             max_attempts=max(1, int(self.cfg.get(CONF_RETRY_MAX_ATTEMPTS) or 4)),
             entries=entries,
+            fast_delay=timedelta(minutes=max(1, int(self.cfg.get(CONF_RETRY_DELAY_INVALID_MIN) or 5))),
         )
 
     async def async_setup(self) -> None:

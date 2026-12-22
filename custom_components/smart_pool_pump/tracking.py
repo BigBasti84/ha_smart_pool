@@ -119,6 +119,10 @@ class PendingVerify:
     tags: Set[str] = field(default_factory=set)  # e.g. "structure", "threshold" (set the day markers on success)
     last_seen: Dict[str, Optional[str]] = field(default_factory=dict)
     changed_at: Dict[str, datetime] = field(default_factory=dict)
+    # 1.1.1: schedule time entities this batch did not write, with their value at the write
+    # (a change of one of them during the verification = the pool lost part of its schedule)
+    others: Dict[str, Optional[str]] = field(default_factory=dict)
+    lost_logged: bool = False
 
     def __post_init__(self) -> None:
         if self.first_written_at is None:
@@ -347,11 +351,18 @@ class RetryBackoff:
     30, 60, 120 min). At most `max_attempts` attempts per day (default 4); after the
     last one the key gives up until the next day. A success, a new day or `reset_all`
     (state change) clears the key. Frost protection does not ask this class.
+
+    1.1.1: `failed(..., fast=True)` uses `fast_delay` (default 5 min) instead of
+    `first_delay` for the first retry only (the caller sets it for a failed schedule
+    write that left an invalid schedule on the pool). Later retries are unchanged
+    (`first_delay` × 2, × 4 …).
     """
 
     def __init__(self, first_delay: timedelta = timedelta(minutes=30), max_attempts: int = 4,
-                 entries: Optional[Dict[str, dict]] = None) -> None:
+                 entries: Optional[Dict[str, dict]] = None,
+                 fast_delay: timedelta = timedelta(minutes=5)) -> None:
         self.first_delay = first_delay
+        self.fast_delay = fast_delay
         self.max_attempts = max(1, int(max_attempts))
         self.entries: Dict[str, dict] = {}
         for key, ent in (entries or {}).items():
@@ -401,8 +412,11 @@ class RetryBackoff:
         nxt = self.next_at(key, now)
         return nxt is None or now >= nxt
 
-    def failed(self, key: str, now: datetime) -> Tuple[int, Optional[datetime]]:
-        """Record a failed attempt. Returns (failures today, next attempt time or None = gave up today)."""
+    def failed(self, key: str, now: datetime, fast: bool = False) -> Tuple[int, Optional[datetime]]:
+        """Record a failed attempt. Returns (failures today, next attempt time or None = gave up today).
+
+        `fast`: the first retry comes after `fast_delay` instead of `first_delay` (1.1.1).
+        """
         ent = self._get(key, now)
         if ent is None:
             ent = {"day": self._day(now), "failures": 0, "next_at": None}
@@ -411,7 +425,10 @@ class RetryBackoff:
         if ent["failures"] >= self.max_attempts:
             ent["next_at"] = None
             return ent["failures"], None
-        nxt = now + self.first_delay * (2 ** (ent["failures"] - 1))
+        if fast and ent["failures"] == 1:
+            nxt = now + self.fast_delay
+        else:
+            nxt = now + self.first_delay * (2 ** (ent["failures"] - 1))
         ent["next_at"] = nxt.isoformat()
         return ent["failures"], nxt
 

@@ -5,11 +5,12 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 ## Last release
 
 - Integration: Smart Pool Pump (`smart_pool_pump`)
-- Version: v1.1.0
-- Released: 2026-12-18
-- Changes and entity changes: `CHANGELOG.md` → `## [1.1.0]` → "Dashboard notes"
+- Version: v1.1.1
+- Released: 2026-12-22
+- Changes and entity changes: `CHANGELOG.md` → `## [1.1.1]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
-- Installed in HA (2026-12-18 23:45): OK – installed_version v1.1.0, one restart (23:42, HA back, recorder run 23:43:06). Release and Validate workflows green (219 tests; Release run https://github.com/BigBasti84/ha_smart_pool/actions/runs/50403565660). No system log entries from smart_pool_pump. `switch.smart_pool_price_optimization` on; `sensor.smart_pool_status` attribute `price_plan` at 23:43:38: 2026-12-19, `tibber+pv`, 00:30-01:15, 10:30-13:00, 23:00-23:45, avg 12.73 ct (fixed 32.58 ct), 10 PV slots. Status `frost` before and after the restart (Netatmo -1.7 °C), pump confirmed running (224 W), `select.pool_pumpenmodus` manual, test mode off. **Not observed live:** writing a price plan to the pool. During frost no schedule is written, so the pool keeps 01:00-02:30, 04:30-06:00, 13:00-14:00 until frost ends; the plan of that day is then written (log action `price_plan_written`). 2026-12-18 itself shows `price_plan_fallback` in the log, as expected on the installation day.
+- Tests: 226 green locally (Python 3.9 venv, pytest), 7 new.
+- Previous release v1.1.0 Installed in HA (2026-12-18 23:45): OK (details in git history of this file).
 
 ## Code requests
 
@@ -46,6 +47,23 @@ _No open requests._
 ## Done
 
 Older entries: `HANDOFF-archive.md`.
+
+22. **2026-12-22: Recover faster and completely when the pool loses its schedule after a write** – release v1.1.1 — Done in v1.1.1. Released 2026-12-22: `PendingVerify.others` remembers the schedule times a batch did not write; a change of one of them during the verification logs `schedule_lost` once per batch (all 6 reported times with seconds). On a revert, if an untouched interval changed or the pool schedule is invalid, `_reapply_complete` writes the complete planned schedule (times that differ from `Decision.pool_slots`, which `decide` assigns fresh from the current pool values; safe order; then differing speeds) and the batch verifies all 6 times (not in frost, manual hold or with an unavailable schedule entity). `_write_schedule(..., full)` replaces a partial write that has no safe order or would leave an invalid schedule by the complete schedule; plain order only for the complete schedule. New option `retry_delay_invalid_minutes` (5): `RetryBackoff.failed(..., fast=True)` for the first failed `schedule` attempt when the pool schedule is invalid afterwards; decided here: later retries keep 30 × 2, × 4 (60, 120 min), not 5 × 2. 226 tests (7 new: incident sequence → complete re-apply and 6 times verified; invalid schedule → complete re-apply; valid partial revert → batch only as before; stale snapshot within settle → no extra write; partial without safe order → complete; retry 5 vs 30 min; backoff unit test). `docs/LOGIC.md` updated. Root cause: not found; neither the integration code nor `aioaquarite` was analysed for it in this run (the request only limits the effect). Not covered (outside the request): a batch whose own values verify while an untouched interval is lost still counts as verified (only `schedule_lost` is logged); the next evaluation then repairs only if the schedule is invalid or a rewrite is due. Install result under "Last release".
+   - What (seen live 2026-12-22, requested by the user in chat):
+     1. **Repair the whole schedule, not only the failed batch.** When a revert is found, compare all 6 interval times with the plan again. If any interval outside the batch changed too, or the pool schedule is invalid, write the complete planned schedule (all slots that differ, slot assignment and safe order computed fresh from the current pool values) and verify all 6 times. Do not re-apply a subset that cannot give a valid schedule.
+     2. **No unsafe "plain order" for a partial re-apply.** If `plan_schedule_writes` finds no order for the subset, plan the complete schedule instead. Plain order stays only as the last resort for the complete schedule.
+     3. **Faster first retry while the schedule on the pool is invalid.** New option `retry_delay_invalid_minutes`, default 5: used instead of `retry_delay_minutes` (30) for the first retry of kind `schedule` when `schedule_problems` is not empty after the failed attempt. Later retries double as today; `retry_max_attempts` is unchanged. A failed write that leaves a valid schedule keeps the 30 min.
+     4. **Log it.** New decision log action `schedule_lost` when interval times that were not written change during a verification, with the reported values of all 6 times (including seconds, e.g. 18:12:16).
+   - Why: The 00:05 price plan write for 2026-12-22 used a write order without overlaps (`2_ende=13:01 → 2_start=13:00 → 1_ende=13:00 → 1_start=09:45`), so the write order was not the visible cause. Sequence:
+     - Before: 1 = 00:30-01:15, 2 = 10:30-13:00, 3 = 23:00-23:45. Writes 00:05:05 to 00:05:12.
+     - 00:05:18: interval 3, which was **not** written, changed to 00:00:01-00:00:01. 00:05:35 to 00:05:42: 2 read 00:00:00-18:12:16, 1 read 00:00:00-00:00:00. None of these values was ever written by the integration.
+     - 00:08:56: revert detected; the re-apply wrote only `1_ende` and `1_start`, in "plain order". Intervals 2 and 3 stayed wrong.
+     - 00:09:04: pump started in mode `auto`. 00:12:56: attempt failed, next attempt 00:42.
+     - 00:42:56 to 00:43:08: repair write of all 6 times, pump off 00:43:06, verified 00:45:56. The pump ran about 34 min outside the plan.
+     - Similar resets to 00:00:00 after writes are in the recorder on 2026-12-13 (10:34 to 10:46) and 2026-12-20 (11:13).
+     - The root cause on the pool/cloud side is not known. This request limits the effect; it does not claim to prevent the reset. If the code or `aioaquarite` shows a cause, note it in "Done".
+   - Unchanged: frost protection, manual hold, the settle time (180 s, stale snapshots must not trigger a repair early), price plan rules. No pump switching outside the existing logic.
+   - Done when: unit test with the sequence above (untouched interval 3 lost, 2 = 00:00:00-18:12:16) → the re-apply covers the complete schedule and all 6 times are verified. Unit test: failed attempt with an invalid schedule → next attempt after 5 min; with a valid schedule → 30 min. Unit test: a stale snapshot that corrects itself within the settle time → no extra write. Existing tests green; `docs/LOGIC.md` and CHANGELOG updated; released, installed and "Last release" says "Installed in HA (...): OK".
 
 21. **2026-12-18: Price-optimised schedule (Tibber + PV forecast)** – release v1.1.0 — Done in v1.1.0. Released 2026-12-18: pure planner `price_plan.py` (exact optimum on 15-min slots), `pricing.py` (Tibber prices, Forecast.Solar, stored plans, background task), new options step "Price optimization", 219 tests (30 new); `docs/LOGIC.md` updated. Details decided here: prices missing until 00:25 → fixed schedule for the day; a day without a plan made in advance (installation day, season change) uses the fixed schedule; `saving_ct_estimate` uses the last measured running pump power. Install result under "Last release".
    - What: New switch `switch.smart_pool_price_optimization` (default on, restored). When on and the pool is not in frost protection or manual hold, the daily schedule (summer and winter) is planned by price instead of the fixed block times:

@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.1] - 2026-12-22 – Complete schedule repair when the pool loses its schedule after a write
+
+Seen live 2026-12-22 00:05: after the price plan write (safe order, intervals 1 and 2 only) the pool reset interval 3, which was not written, to 00:00:01-00:00:01 and intervals 1/2 to 00:00:00-00:00:00 / 00:00:00-18:12:16. The re-apply wrote only `1_ende`/`1_start` in plain order, intervals 2 and 3 stayed wrong, and the pump ran about 34 min outside the plan until the retry at 00:42. The cause on the pool/cloud side is not known; this release limits the effect.
+
+### Added
+- Decision log action `schedule_lost`: interval times that a write batch did not touch changed during its verification. Logged once per batch with the reported values of all 6 times including seconds.
+- New option `retry_delay_invalid_minutes` (default 5, step "Timing"): first retry of a failed `schedule` attempt while the schedule on the pool is invalid. Later retries are unchanged (60, 120 min); a failed write that leaves a valid schedule keeps `retry_delay_minutes` (30).
+
+### Changed
+- When a revert is found and an interval outside the batch changed too, or the pool schedule is invalid, the complete planned schedule is re-applied (all times that differ, slot assignment and safe order computed fresh from the current pool values, then the speeds that differ) and all 6 times are verified. Not in frost, manual hold, or while a schedule entity is unavailable.
+- A partial schedule re-apply for which no safe write order exists, or which would leave an invalid schedule, writes the complete planned schedule instead (`schedule_order` "complete schedule"). The plain order is only the last resort for the complete schedule.
+- Unchanged: frost protection, manual hold, the settle time (a stale snapshot that corrects itself within 180 s still writes nothing), price plan rules, pump switching.
+- 7 new tests (226 in total); `docs/LOGIC.md` updated.
+
+### Dashboard notes
+- No entity changes.
+- New decision log action `schedule_lost` in `sensor.smart_pool_decision_log` attribute `entries`.
+- New option `retry_delay_invalid_minutes` (no entity).
+
 ## [1.1.0] - 2026-12-18 – Price-optimised schedule (Tibber + PV forecast)
 
 ### Added

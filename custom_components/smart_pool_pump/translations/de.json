@@ -116,6 +116,7 @@
           "verify_settle_seconds": "Bestätigungszeit nach dem Schreiben",
           "update_interval_minutes": "Auswerteintervall",
           "retry_delay_minutes": "Erster neuer Versuch nach",
+          "retry_delay_invalid_minutes": "Erster neuer Versuch nach (Poolzeitplan ungültig)",
           "retry_max_attempts": "Max. Versuche pro Tag",
           "backwash_interval_summer_days": "Rückspülintervall Sommer",
           "backwash_interval_winter_days": "Rückspülintervall Winter"
@@ -248,6 +249,7 @@
           "verify_settle_seconds": "Bestätigungszeit nach dem Schreiben",
           "update_interval_minutes": "Auswerteintervall",
           "retry_delay_minutes": "Erster neuer Versuch nach",
+          "retry_delay_invalid_minutes": "Erster neuer Versuch nach (Poolzeitplan ungültig)",
           "retry_max_attempts": "Max. Versuche pro Tag",
           "backwash_interval_summer_days": "Rückspülintervall Sommer",
           "backwash_interval_winter_days": "Rückspülintervall Winter"
