@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.0] - 2026-12-22 – Measured savings of the price-optimised plan
+
+### Added
+- Three sensors with the measured savings of the price plan against the fixed schedule (EUR, device class `monetary`, state class `total`, can be negative): today, this month and in total. They are calculated from the measured pump power, minute by minute:
+  - Run inside a block of the day's price plan: energy × (average price of the fixed schedule − effective price of the current 15-min slot).
+  - Run in `auto` outside the blocks (unplanned): energy × effective slot price is subtracted.
+  - Not counted: frost, manual hold, PV heating, any pump mode other than `auto`, price optimization off, test mode, a day on the fixed schedule (fallback), pump running state or power unavailable. The gap of a restart is not estimated.
+- The effective slot prices of a day are stored with its plan. Plans stored by 1.1.x have none and are not counted, so counting starts with the first plan computed by this version.
+- The totals are stored and survive restarts and updates. While the pump runs they are saved at most every 5 minutes, plus at pump stop, reload and HA stop.
+- 19 new tests (245 in total); `docs/LOGIC.md` updated.
+
+### Changed
+- Nothing in the pump decisions, schedules and writes. `saving_ct_estimate` in `price_plan` stays a forecast for one plan day.
+
+### Dashboard notes
+- New entity `sensor.smart_pool_price_savings_today` (EUR, resets at local midnight). Attributes: `energy_kwh`, `paid_avg_ct`, `fixed_avg_ct` (runs inside the plan's blocks; the averages are null without such a run), `unplanned_cost_ct`.
+- New entity `sensor.smart_pool_price_savings_month` (EUR, resets on the 1st).
+- New entity `sensor.smart_pool_price_savings_total` (EUR, never resets). Attributes: `since` (first day counted, null until the first plan with slot prices is in effect), `days_counted`, `history` (last 30 days, counted days only: `day`, `saving_ct`, `kwh`; not recorded).
+- All three are 0 until counting starts (the day after the update if the next plan is computed after it).
+- No renamed or removed entities.
+
 ## [1.1.1] - 2026-12-22 – Complete schedule repair when the pool loses its schedule after a write
 
 Seen live 2026-12-22 00:05: after the price plan write (safe order, intervals 1 and 2 only) the pool reset interval 3, which was not written, to 00:00:01-00:00:01 and intervals 1/2 to 00:00:00-00:00:00 / 00:00:00-18:12:16. The re-apply wrote only `1_ende`/`1_start` in plain order, intervals 2 and 3 stayed wrong, and the pump ran about 34 min outside the plan until the retry at 00:42. The cause on the pool/cloud side is not known; this release limits the effect.

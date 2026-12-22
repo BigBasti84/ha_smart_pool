@@ -22,6 +22,11 @@ KEPT = {
     "button.smart_pool_backwash_done",
 }
 NEW_1_1_0 = {"switch.smart_pool_price_optimization"}
+NEW_1_2_0 = {
+    "sensor.smart_pool_price_savings_today",
+    "sensor.smart_pool_price_savings_month",
+    "sensor.smart_pool_price_savings_total",
+}
 
 # Registry after the 1.0.0 install (device-name prefix on the new entities).
 LIVE_1_0_0 = {
@@ -43,7 +48,7 @@ LIVE_1_0_0 = {
 
 
 def test_every_entity_has_its_documented_id():
-    assert set(C.ENTITY_IDS.values()) == DOCUMENTED | KEPT | NEW_1_1_0
+    assert set(C.ENTITY_IDS.values()) == DOCUMENTED | KEPT | NEW_1_1_0 | NEW_1_2_0
     assert len(set(C.ENTITY_IDS.values())) == len(C.ENTITY_IDS)  # no duplicates
     # platform of the entity ID matches the platform the unique_id is created on
     assert {(eid.split(".")[0], uid) for uid, eid in C.ENTITY_IDS.items()} == C.CURRENT_ENTITIES

@@ -15,6 +15,7 @@ Code layout since 1.0.11 (structure only, same behaviour): `SmartPoolController`
 | `manual.py` | manual-change detection (`_on_hw_change`), manual hold |
 | `notifications.py` | decision log (`_log`), logbook, notifications (`_notify` / `_resolve`) |
 | `pricing.py` | price plans (1.1.0): Tibber prices, PV forecast, plan in effect, `price_plan` attribute; the planner itself is the pure module `price_plan.py` |
+| `savings.py` | measured savings of the price plan (1.2.0): `SavingsLedger` (sums, history) and the accounting per evaluation |
 | `status.py` | status attributes, backwash reminder, entity update signal |
 | `util.py` | shared helpers and the logger (logger name unchanged: `custom_components.smart_pool_pump.controller`) |
 
@@ -164,6 +165,24 @@ are unchanged. With the switch off the fixed schedules above apply.
   `pump_min_power_w` when none was measured since the start), `pv_slots` (15-min PV slots the plan uses), `blocks`. It shows the next day's
   plan once computed, otherwise today's; null with the switch off.
 - Log actions: `price_plan` (computed), `price_plan_written`, `price_plan_fallback`, `price_optimization` (switch).
+
+## Measured savings (1.2.0)
+
+`sensor.smart_pool_price_savings_today` / `_month` / `_total` (EUR) compare what the pump really used with the fixed schedule.
+Reporting only: nothing here influences a decision or a write. `saving_ct_estimate` above stays a forecast and is never added up.
+
+- **Interval:** every evaluation counts the time since the last one, with the pump state and power
+  (`pump_power_sensor`) read then, split at every full minute (block edges, 15-min slots, midnight). A pump stop is counted to the second.
+- **Inside a block of the day's plan:** kWh × (`fixed_avg_price_ct` − effective price of the slot).
+- **Unplanned run in `auto` outside the blocks:** kWh × effective slot price is subtracted. This includes the seconds the
+  pool starts or stops off its schedule.
+- **Not counted:** frost level active, manual hold, PV heating, a pump mode other than `auto` (or unknown), price optimization off, test mode
+  (the pool does not follow the plan), no plan for the day (fallback), a plan stored before 1.2.0 (no slot prices), the running sensor not `on`,
+  pump power unavailable. The gap of a restart, or of evaluations that were suspended for more than 2 intervals + 3 min, is not estimated.
+- **Prices:** the effective slot prices are stored with the plan (`slot_prices_ct`). PV slots count as **0 ct**, so the
+  feed-in payment lost by using that PV power is not included: with much PV in the plan the real saving is a little lower.
+- **Totals:** stored under `price_savings`. No backfill; `since` is the first day whose plan has slot prices. Today resets at
+  local midnight, the month on the 1st (`last_reset` is set, so long-term statistics do not see a loss). `history` keeps the counted days of the last 30 days.
 
 ## Pool interval rules (1.0.5)
 
@@ -359,7 +378,7 @@ first), so the log is still there after an HA restart.
   unavailable while running), so `binary_sensor.smart_pool_pump_verified_running` and the pump running check react as
   fast as before. The value itself is read in every evaluation.
 - The store is written only when something changed (delayed 5 s, coalesced): settings, hold, frost level, start of the frost-exit wait, retry state,
-  unavailability statistics, a new day, a new decision log entry. The runtime today and the trusted water temperature
+  unavailability statistics, a new day, a new decision log entry. The runtime today, the trusted water temperature and the savings
   alone are written at most every 5 minutes, and additionally at pump stop, at the midnight reset, on unload and when HA
   stops. A normal HA stop/restart loses no data; a crash loses at most 5 minutes of runtime.
 - While the pool's schedule entities are missing/`unavailable`, or before HA has fully started, the pool schedule is not

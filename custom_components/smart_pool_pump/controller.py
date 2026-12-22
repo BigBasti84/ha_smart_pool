@@ -13,6 +13,7 @@ and runs the evaluation; the parts live in their own modules (since 1.0.11):
 - manual.py         manual-change detection and the manual hold
 - notifications.py  decision log, logbook, notifications
 - pricing.py        price plans: prices, PV forecast, plan in effect (1.1.0)
+- savings.py        measured savings of the price plan (1.2.0)
 - status.py         status attributes, backwash reminder, entity update signal
 """
 
@@ -60,6 +61,7 @@ from .manual import ManualChangeMixin
 from .notifications import NotificationsMixin
 from .pool_state import PoolReadings, PoolStateMixin
 from .pricing import PLAN_ACTIVE_MINUTE, PLAN_DEADLINE_MINUTE, PricePlanMixin
+from .savings import SavingsMixin
 from .status import StatusMixin
 from .tracking import (
     LOG_SIZE,
@@ -79,7 +81,8 @@ STORE_VERSION = 1
 
 
 class SmartPoolController(
-    PoolStateMixin, PricePlanMixin, NotificationsMixin, ManualChangeMixin, WriterMixin, VerificationMixin, StatusMixin
+    PoolStateMixin, PricePlanMixin, SavingsMixin, NotificationsMixin, ManualChangeMixin, WriterMixin,
+    VerificationMixin, StatusMixin
 ):
     """One instance per config entry."""
 
@@ -116,6 +119,7 @@ class SmartPoolController(
         self.backoff = self._new_backoff()
         self.stats = UnavailabilityStats()
         self._init_pricing()  # 1.1.0
+        self._init_savings()  # 1.2.0
 
         # runtime only
         self.force_schedule = False
@@ -192,6 +196,7 @@ class SmartPoolController(
             self._soon_unsub()
             self._soon_unsub = None
         self._account_runtime(dt_util.now())
+        self._account_savings(dt_util.now())
         await self._store.async_save(self._payload())
 
     async def _async_load(self) -> None:
@@ -226,6 +231,7 @@ class SmartPoolController(
         self.stats = UnavailabilityStats(events=list(data.get("unavailability_events") or []))
         self.stats.prune(dt_util.now())
         self._load_pricing(data)
+        self._load_savings(data, dt_util.now())
         # 1.0.9: the decision log survives a restart (same entry format, newest first)
         self.log = deque(restore_log(data.get("log"), LOG_SIZE), maxlen=LOG_SIZE)
         if stored:
@@ -254,6 +260,7 @@ class SmartPoolController(
             "price_optimization": self.price_optimization,
             "price_plans": self.price_plans,
             "price_fallback_day": self.price_fallback_day,
+            "price_savings": self.savings.to_dict(),
             "log": list(self.log),
         }
 
@@ -284,6 +291,7 @@ class SmartPoolController(
     def _on_stop(self, _event: Event) -> None:
         """HA stops: queue a save, the store writes it at the final write."""
         self._account_runtime(dt_util.now())
+        self._account_savings(dt_util.now())
         self._save()
 
     @callback
@@ -322,6 +330,8 @@ class SmartPoolController(
         elif not running and self._count_from is not None:
             self._account_runtime(now)
             self._count_from = self._running_since = None
+            self._account_savings(now)
+            self._savings_run = None
             self._save()  # 1.0.9: runtime is persisted at pump stop
         self.request_run(delay=5)
 
@@ -411,6 +421,7 @@ class SmartPoolController(
     async def _async_evaluate(self) -> None:
         now = dt_util.now()
         self._account_runtime(now)
+        self._account_savings(now)
         if self.season is None:
             self.season = DEFAULT_SEASON
         self._trust_water_temp(now)
@@ -419,6 +430,7 @@ class SmartPoolController(
         readings = self._read_pool(now)
         d = L.decide(self._logic_inputs(now, readings), self._lc)
         self._adopt_decision(d, readings)
+        self._watch_savings(d, readings.mode, readings.running_val, now)
         # --- notifications: outdoor source, pool offline during frost
         await self._notify_conditions(d, now, readings)
 

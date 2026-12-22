@@ -25,5 +25,5 @@ decision log. See `docs/LOGIC.md`.
 
 ## Notes
 
-- Price optimization (`switch.smart_pool_price_optimization`, on by default) plans the daily schedule by Tibber price and Forecast.Solar. Without Tibber prices the fixed schedule is used.
+- Price optimization (`switch.smart_pool_price_optimization`, on by default) plans the daily schedule by Tibber price and Forecast.Solar. Without Tibber prices the fixed schedule is used. `sensor.smart_pool_price_savings_today`, `_month` and `_total` show the measured savings.
 - Test mode (`switch.smart_pool_test_mode`, on by default) logs every decision without writing to the pool.

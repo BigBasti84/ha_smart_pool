@@ -214,6 +214,8 @@ class PricePlanMixin:
             "saving_ct_estimate": saving,
             "pv_slots": P.planned_pv_slots(result.blocks, free),
             "shortfall": result.shortfall,
+            # 1.2.0: effective prices (PV slots = 0) for the measured savings (savings.py)
+            "slot_prices_ct": [None if p is None else round(p, 3) for p in effective],
         }
         oldest = (dt_util.now().date() - timedelta(days=1)).isoformat()
         self.price_plans = {d: p for d, p in self.price_plans.items() if d >= oldest}

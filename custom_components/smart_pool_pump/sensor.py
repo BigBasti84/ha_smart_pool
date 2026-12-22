@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
@@ -9,8 +10,20 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, UID_ACTUAL_RUNTIME, UID_BACKWASH, UID_DECISION_LOG, UID_HOLD_UNTIL, UID_STATUS, UID_UNAVAILABILITY
+from .const import (
+    DOMAIN,
+    UID_ACTUAL_RUNTIME,
+    UID_BACKWASH,
+    UID_DECISION_LOG,
+    UID_HOLD_UNTIL,
+    UID_SAVINGS_MONTH,
+    UID_SAVINGS_TODAY,
+    UID_SAVINGS_TOTAL,
+    UID_STATUS,
+    UID_UNAVAILABILITY,
+)
 from .entity import SmartPoolEntity
 from .logic import STATUS_OPTIONS
 
@@ -24,6 +37,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         DecisionLogSensor(c, UID_DECISION_LOG, "Decision Log"),
         UnavailabilitySensor(c, UID_UNAVAILABILITY, "Unavailability"),
         HoldUntilSensor(c, UID_HOLD_UNTIL, "Manual Hold Until"),
+        SavingsTodaySensor(c, UID_SAVINGS_TODAY, "Price Savings Today"),
+        SavingsMonthSensor(c, UID_SAVINGS_MONTH, "Price Savings Month"),
+        SavingsTotalSensor(c, UID_SAVINGS_TOTAL, "Price Savings Total"),
     ])
 
 
@@ -108,3 +124,61 @@ class HoldUntilSensor(SmartPoolEntity, SensorEntity):
     @property
     def native_value(self):
         return self.controller.hold_until if self.controller.hold_active else None
+
+
+class _SavingsSensor(SmartPoolEntity, SensorEntity):
+    """Measured savings of the price plan in EUR (1.2.0); negative values are possible."""
+
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_native_unit_of_measurement = "EUR"
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:piggy-bank-outline"
+
+    def _reset_at(self, first_of_month: bool) -> datetime | None:
+        """Start of the counted day/month: tells the statistics that a reset is no loss."""
+        day = self.controller.savings.day
+        if day is None:
+            return None
+        start = date.fromisoformat(day)
+        return dt_util.start_of_local_day(start.replace(day=1) if first_of_month else start)
+
+
+class SavingsTodaySensor(_SavingsSensor):
+    _attr_suggested_display_precision = 3
+
+    @property
+    def native_value(self) -> float:
+        return round(self.controller.savings.today["saving_ct"] / 100, 4)
+
+    @property
+    def last_reset(self) -> datetime | None:
+        return self._reset_at(False)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self.controller.savings.today_attrs()
+
+
+class SavingsMonthSensor(_SavingsSensor):
+    @property
+    def native_value(self) -> float:
+        return round(self.controller.savings.month_ct / 100, 4)
+
+    @property
+    def last_reset(self) -> datetime | None:
+        return self._reset_at(True)
+
+
+class SavingsTotalSensor(_SavingsSensor):
+    """Never reset; `history` (30 days) is not written to the recorder."""
+
+    _unrecorded_attributes = frozenset({"history"})
+
+    @property
+    def native_value(self) -> float:
+        return round(self.controller.savings.total_ct / 100, 4)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self.controller.savings.total_attrs()

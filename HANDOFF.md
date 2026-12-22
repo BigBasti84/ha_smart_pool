@@ -5,13 +5,12 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 ## Last release
 
 - Integration: Smart Pool Pump (`smart_pool_pump`)
-- Version: v1.1.1
+- Version: v1.2.0
 - Released: 2026-12-22
-- Changes and entity changes: `CHANGELOG.md` → `## [1.1.1]` → "Dashboard notes"
+- Changes and entity changes: `CHANGELOG.md` → `## [1.2.0]` → "Dashboard notes"
 - Home Assistant update entity: `update.smart_pool_pump_update`
-- Tests: 226 green locally (Python 3.9 venv, pytest), 7 new.
-- Previous release v1.1.0 Installed in HA (2026-12-18 23:45): OK (details in git history of this file).
-- Installed in HA (2026-12-22 04:46): OK – installed_version v1.1.1 via Marketplace, one restart (04:43, HA back, recorder run 04:44:55). Release and Validate workflows green (Release run https://github.com/BigBasti84/ha_smart_pool/actions/runs/50965425396). No system log entries from smart_pool_pump. Dashboard notes: no entity changes; `sensor.smart_pool_status`, `sensor.smart_pool_decision_log`, `switch.smart_pool_price_optimization` (on), `switch.smart_pool_test_mode` (off), detailed log on – none unavailable. Status `frost` before and after the restart (outdoor -0.8 °C; at startup 1.4 °C from the fallback sensor), `select.pool_pumpenmodus` manual; pool schedule unchanged 23:00-23:45, 13:00-13:01, 09:45-13:00 (no schedule writes in frost). **Not observed live:** `schedule_lost`, the complete re-apply and the 5-min retry (they need a schedule write, which does not happen during frost).
+- Tests: 245 green locally (Python 3.9 venv, pytest), 19 new.
+- Previous release v1.1.1 Installed in HA (2026-12-22 04:46): OK (details in git history of this file).
 
 ## Code requests
 
@@ -48,6 +47,25 @@ _No open requests._
 ## Done
 
 Older entries: `HANDOFF-archive.md`.
+
+23. **2026-12-22: Show the savings of the price-optimised plan (today, month, total)** — Done in v1.2.0. Released 2026-12-22: new module `savings.py`, slot prices stored with the plan. Two cases the request did not name are also not counted: test mode (the pool does not follow the plan) and pump modes other than `auto`. Install result under "Last release".
+   - What (requested by the user in chat): measured savings against the fixed schedule, added up over time. `saving_ct_estimate` in `price_plan` stays as it is (a forecast for one plan day, never added up).
+     1. New sensors, unit EUR, device class `monetary`, state class `total` (a day can be negative), usable in long-term statistics:
+        - `sensor.smart_pool_price_savings_today` (resets at local midnight)
+        - `sensor.smart_pool_price_savings_month` (resets on the 1st)
+        - `sensor.smart_pool_price_savings_total` (since the start; attribute `since`)
+     2. Calculation per evaluation interval while the pump runs, from the measured pump power (`CONF_PUMP_POWER_SENSOR`):
+        - Run inside a block of the day's price plan: energy (kWh) × (`fixed_avg_price_ct` − effective price of the current 15-min slot).
+        - Unplanned run in `auto` outside the blocks: energy × effective slot price is **subtracted** (e.g. the 34 min on 2026-12-22 after the lost schedule).
+        - Not counted at all: frost, manual hold, PV heating (mode heat), switch off, source `fallback`, pump power unavailable. Minutes missed during a restart are not estimated.
+     3. Effective prices as in the plan (Tibber 15-min price, forecast PV slots = 0 ct). Store the day's effective slot prices with the plan, so the calculation survives a restart. A stored plan without slot prices is not counted.
+     4. Attributes on `_today`: `energy_kwh`, `paid_avg_ct`, `fixed_avg_ct`, `unplanned_cost_ct`. On `_total`: `since`, `days_counted`, and `history` with the last 30 days (day, saving in ct, kWh).
+     5. Totals are stored and survive restarts and updates. No backfill of earlier days; counting starts with the first plan that has slot prices.
+   - Why: The user wants to see what the price optimisation really saves. Adding up the estimate would overstate it: on frost days the pump runs continuously and the plan saves nothing (since 2026-12-18 the status was `frost` for more than half of the time).
+   - Unchanged: all pump decisions, schedules and writes. This is reporting only.
+   - Done when: unit tests cover a normal planned day, a day with frost in part of a block, an unplanned run (subtracted), fallback day (0), restart in the middle of a block, midnight and month change. `docs/LOGIC.md` (with the note that PV slots count as 0 ct, so lost feed-in payment is not included) and CHANGELOG "Dashboard notes" updated; released, installed and "Last release" says "Installed in HA (...): OK".
+   - Dashboard: smart-pool / Übersicht and zuhause-app / Pool, directly below the existing "Preisplan" line: markdown line "Ersparnis: heute x ct · Monat y € · gesamt z € (seit <date>)" from the three sensors. On smart-pool also a statistics graph card (bar, period day, 30 days, stat type `change`) of `sensor.smart_pool_price_savings_total`, title "Ersparnis pro Tag".
+   - Dashboard: pending
 
 22. **2026-12-22: Recover faster and completely when the pool loses its schedule after a write** – release v1.1.1 — Done in v1.1.1. Released 2026-12-22: `PendingVerify.others` remembers the schedule times a batch did not write; a change of one of them during the verification logs `schedule_lost` once per batch (all 6 reported times with seconds). On a revert, if an untouched interval changed or the pool schedule is invalid, `_reapply_complete` writes the complete planned schedule (times that differ from `Decision.pool_slots`, which `decide` assigns fresh from the current pool values; safe order; then differing speeds) and the batch verifies all 6 times (not in frost, manual hold or with an unavailable schedule entity). `_write_schedule(..., full)` replaces a partial write that has no safe order or would leave an invalid schedule by the complete schedule; plain order only for the complete schedule. New option `retry_delay_invalid_minutes` (5): `RetryBackoff.failed(..., fast=True)` for the first failed `schedule` attempt when the pool schedule is invalid afterwards; decided here: later retries keep 30 × 2, × 4 (60, 120 min), not 5 × 2. 226 tests (7 new: incident sequence → complete re-apply and 6 times verified; invalid schedule → complete re-apply; valid partial revert → batch only as before; stale snapshot within settle → no extra write; partial without safe order → complete; retry 5 vs 30 min; backoff unit test). `docs/LOGIC.md` updated. Root cause: not found; neither the integration code nor `aioaquarite` was analysed for it in this run (the request only limits the effect). Not covered (outside the request): a batch whose own values verify while an untouched interval is lost still counts as verified (only `schedule_lost` is logged); the next evaluation then repairs only if the schedule is invalid or a rewrite is due. Install result under "Last release".
    - What (seen live 2026-12-22, requested by the user in chat):

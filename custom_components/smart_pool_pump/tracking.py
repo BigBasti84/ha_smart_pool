@@ -464,7 +464,7 @@ class RetryBackoff:
 # ---------------------------------------------------------------------------
 # Values that change on (nearly) every evaluation while the pump runs. They alone never
 # cause a store write; they are persisted at most `interval` late.
-VOLATILE_KEYS = ("runtime_today", "water_temp", "water_temp_at")
+VOLATILE_KEYS = ("runtime_today", "water_temp", "water_temp_at", "price_savings")
 SAVE_INTERVAL = timedelta(minutes=5)
 LOG_FIELDS = ("at", "action", "entity", "value", "current", "reason", "verified")
 LOG_SIZE = 50
@@ -474,7 +474,7 @@ class SaveGate:
     """Decides whether the store has to be written.
 
     A write is due when the payload differs from the last saved one ignoring the
-    volatile keys (runtime today, trusted water temperature), or when only volatile
+    volatile keys (runtime today, trusted water temperature, price savings), or when only volatile
     keys differ and the last save is at least `interval` old. Pump stop, unload and
     HA stop save explicitly (the caller calls `mark`).
     """

@@ -188,6 +188,10 @@ UID_TEST_MODE = "smart_pool_test_mode_switch"
 UID_DETAILED_LOG = "smart_pool_detailed_log"
 # New in 1.1.0
 UID_PRICE_OPTIMIZATION = "smart_pool_price_optimization"
+# New in 1.2.0
+UID_SAVINGS_TODAY = "smart_pool_price_savings_today"
+UID_SAVINGS_MONTH = "smart_pool_price_savings_month"
+UID_SAVINGS_TOTAL = "smart_pool_price_savings_total"
 
 # (platform, unique_id) of every entity this version creates. Registry entries of
 # this config entry that are not listed here are removed at setup (old v0.x entities).
@@ -207,6 +211,9 @@ CURRENT_ENTITIES = {
     ("switch", UID_TEST_MODE),
     ("switch", UID_DETAILED_LOG),
     ("switch", UID_PRICE_OPTIMIZATION),
+    ("sensor", UID_SAVINGS_TODAY),
+    ("sensor", UID_SAVINGS_MONTH),
+    ("sensor", UID_SAVINGS_TOTAL),
 }
 
 # Documented entity ID per unique_id. Set explicitly on the entities so the IDs do not
@@ -228,6 +235,9 @@ ENTITY_IDS = {
     UID_TEST_MODE: "switch.smart_pool_test_mode",
     UID_DETAILED_LOG: "switch.smart_pool_detailed_log",
     UID_PRICE_OPTIMIZATION: "switch.smart_pool_price_optimization",
+    UID_SAVINGS_TODAY: "sensor.smart_pool_price_savings_today",
+    UID_SAVINGS_MONTH: "sensor.smart_pool_price_savings_month",
+    UID_SAVINGS_TOTAL: "sensor.smart_pool_price_savings_total",
 }
 
 # Entities new in 1.0.0 whose registry entries are renamed once to ENTITY_IDS (config entry 2.1 -> 2.2).

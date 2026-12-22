@@ -156,7 +156,7 @@ def test_store_format_is_unchanged():
             "water_temp", "water_temp_at", "last_backwash_date", "hold_until", "heat_active",
             "heat_changed_at", "frost_level", "frost_exit_since", "last_threshold_rewrite_day",
             "last_structure_rewrite_day", "retry_backoff", "unavailability_events",
-            "price_optimization", "price_plans", "price_fallback_day", "log",
+            "price_optimization", "price_plans", "price_fallback_day", "price_savings", "log",
         ]
         assert C.STORE_VERSION == 1
         assert ctrl._store.key == STORE_KEY
