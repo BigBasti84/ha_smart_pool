@@ -11,6 +11,7 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 - Home Assistant update entity: `update.smart_pool_pump_update`
 - Tests: 245 green locally (Python 3.9 venv, pytest), 19 new.
 - Previous release v1.1.1 Installed in HA (2026-12-22 04:46): OK (details in git history of this file).
+- Installed in HA (2026-12-22 05:03): OK – installed_version v1.2.0 via Marketplace, one restart (HA back, recorder run 05:01:13). Release and Validate workflows green (Release run https://github.com/BigBasti84/ha_smart_pool/actions/runs/50967726657). No system log entries from smart_pool_pump. `sensor.smart_pool_price_savings_today` / `_month` / `_total` exist, all 0.0 EUR with the documented attributes (`last_reset` 2026-12-22 / 2026-12-01, `since` null). Status `frost` (-1.0 °C) and pool schedule 09:45-13:00, 23:00-23:45 as before the restart. **Not observed live:** real counting. Today's plan was made by v1.1.1 without slot prices; counting starts with the plan for 2026-12-23 (computed about 13:00 today), and only outside frost.
 
 ## Code requests
 
