@@ -11,6 +11,7 @@ Shared between Claude Code (code changes and releases) and Claude Cowork (instal
 - Home Assistant update entity: `update.smart_pool_pump_update`
 - Tests: 226 green locally (Python 3.9 venv, pytest), 7 new.
 - Previous release v1.1.0 Installed in HA (2026-12-18 23:45): OK (details in git history of this file).
+- Installed in HA (2026-12-22 04:46): OK – installed_version v1.1.1 via Marketplace, one restart (04:43, HA back, recorder run 04:44:55). Release and Validate workflows green (Release run https://github.com/BigBasti84/ha_smart_pool/actions/runs/50965425396). No system log entries from smart_pool_pump. Dashboard notes: no entity changes; `sensor.smart_pool_status`, `sensor.smart_pool_decision_log`, `switch.smart_pool_price_optimization` (on), `switch.smart_pool_test_mode` (off), detailed log on – none unavailable. Status `frost` before and after the restart (outdoor -0.8 °C; at startup 1.4 °C from the fallback sensor), `select.pool_pumpenmodus` manual; pool schedule unchanged 23:00-23:45, 13:00-13:01, 09:45-13:00 (no schedule writes in frost). **Not observed live:** `schedule_lost`, the complete re-apply and the 5-min retry (they need a schedule write, which does not happen during frost).
 
 ## Code requests
 
